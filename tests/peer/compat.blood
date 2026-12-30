@@ -1,0 +1,58 @@
+namespace powah_peer
+
+pub fn device_fe(meta: u32) -> i64 needs { marrow.WorldRead } {
+    if meta == 0 { return 0 }
+    let data: Vec<u8> = []
+    let size = marrow.WorldRead.component_export(meta, mut data.view_of_mut())
+    if size <= 0 || size > 1048576 { return -1 }
+    data = Vec.filled<u8>(size.to_u64(), 0)
+    if marrow.WorldRead.component_export(meta, mut data.view_of_mut()) != size { return -1 }
+    let .Some(patch) = component.decode_patch(data.view_of()) else { return -2 }
+    let .Some(value) = patch.get_payload(component.KEY_ENERGY) else { return 0 }
+    component.decode_energy_i64(value) ?? -3
+}
+
+pub fn Test.integrate(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if t.status == 0 {
+        if energy(2, 101, 2) < 0 || energy(2, 101, 6) < 0 || energy(11, 101, 2) < 0 { return }
+        if put(2, 101, 2, "minecraft:coal", 1) != 1 || put(11, 101, 2, "minecraft:coal", 1) != 1
+            || put(8, 101, 6, "minecraft:coal", 1) != 1 || put(2, 101, 6, "mininggadgets:mininggadget", 1) != 1
+            || fill(2, 101, 6, FE, ENERGY, 990, false) != 990
+            || fill(10, 101, 12, FE, ENERGY, 10000, false) != 10000 {
+            t.fail("interop fuel and device setup"); return
+        }
+        t.status = 1
+        t.pending = true
+        t.age = 0
+    }
+    if t.pending && energy(4, 101, 2) >= 0 {
+        if put(4, 101, 2, "mininggadgets:mininggadget_simple", 1) != 1 { t.fail("station input"); return }
+        t.pending = false
+    }
+    t.age += 1
+    if t.age < 80 { return }
+    let station = energy(4, 101, 2)
+    let device = device_fe(view(4, 101, 2, ITEM, 1).meta_id)
+    let generator = energy(2, 101, 2)
+    let pump = energy(12, 101, 2)
+    let pump_fe = energy(11, 101, 2)
+    let water = view(12, 101, 2, TANK, 0).amount
+    let first = device_fe(view(2, 101, 6, ITEM, 0).meta_id)
+    let chest = marrow.WorldRead.port_slot_get(0, 10, 101, 6, 4, 0)
+    let chest_fe = device_fe(chest.aux_val.to_u32())
+    let held = energy(9, 101, 6)
+    let furnace = energy(2, 101, 10)
+    let collected = marrow.WorldRead.port_slot_get(0, 8, 101, 12, 1, 0)
+    let baked = view(8, 102, 12, ITEM, 0).amount
+    marrow.Core.log(.Info, "POWAH_INTEROP charge=$station tool=$device gen=$generator pump=$pump+$pump_fe water=$water direct=$first chest=$chest_fe hopper=$held vanilla=$furnace steel=${collected.amount}+$baked")
+    if pump + pump_fe != 47900 || water != 81000 || !at(12, 100, 2, "minecraft:stone") {
+        t.fail("Ranged Pumps"); return
+    }
+    if first != 990 || energy(2, 101, 6) != 0 { t.fail("direct Mining Gadget"); return }
+    if chest_fe != 48000 || held != 0 || energy(8, 101, 6) != 0 { t.fail("Energy Hopper to Mining Gadget"); return }
+    if furnace < 1000 || collected.key.bits != prim.id_hash_full("powah:steel_energized")
+        || collected.amount != 2 || baked != 0 { t.fail("vanilla hopper input or output"); return }
+    if station != 0 || device != 48000 || generator != 0 { t.fail("Charging Gadgets to Mining Gadget"); return }
+    marrow.Core.log(.Info, "POWAH_INTEROP_OK")
+    t.status = 2
+}

@@ -1,0 +1,117 @@
+namespace powah_peer
+
+// A live 161-block route crosses eleven chunks. The receiving end stays
+// loaded. Only public slot views and vanilla chunk state enter the oracle.
+pub struct SleepCase {
+    pub phase: u8
+    pub mode: u8
+    pub running: i64
+    pub absent: i64
+    pub away: i64
+    pub ready: i64
+    pub seen: u32
+    pub last_cell: i64
+    pub sun: i64
+    pub freeze: i64
+    pub since: i64
+    pub before: i64
+    pub trail: i64
+}
+
+pub fn sleep_case() -> SleepCase {
+    SleepCase { phase: 0, mode: 0, running: 0, absent: 0, away: 0, ready: 0, seen: 0, last_cell: 0, sun: 0, freeze: 0, since: 0, before: 0, trail: 0 }
+}
+
+priv fn SleepCase.bad(mut s: SleepCase, issue: str) needs { marrow.Core } {
+    marrow.Core.log(.Error, "POWAH_TEST_FAILED offscreen ${s.phase} $issue")
+    s.phase = 255
+}
+
+pub fn SleepCase.run(mut s: SleepCase) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if s.phase == 255 || !marrow.WorldRead.is_loaded(0, 0, 0) { return }
+    let .Some(ts) = marrow.WorldRead.server_tick_state() else { return }
+    if s.phase == 0 {
+        if at(0, 101, 0, "minecraft:lapis_block") {
+            if energy(4, 101, 4) != 427 || energy(5, 101, 2) < 200 || energy(166, 101, 4) <= 0 { return }
+            if view(166, 101, 4, ITEM, 1).amount != 2 { s.bad("restart fuel"); return }
+            let fe = energy(166, 101, 4)
+            marrow.Core.log(.Info, "POWAH_SWITCH_OK retained=427 coal=2 generator=$fe")
+            s.phase = 255
+            return
+        }
+        if !at(0, 101, 0, "minecraft:amethyst_block") { return }
+        if at(0, 100, 0, "minecraft:lime_wool") { s.mode = 1 }
+        else if at(0, 100, 0, "minecraft:orange_wool") { s.mode = 2 }
+        if !ts.runs_normally || energy(166, 101, 4) < 0 || energy(5, 101, 2) < 0 || energy(166, 101, 6) < 0 { return }
+        if put(166, 101, 4, "minecraft:coal", 3) != 3 || put(166, 101, 2, "minecraft:coal", 3) != 3
+            || fill(4, 101, 4, FE, ENERGY, 427, false) != 427 { s.bad("initial allocation"); return }
+        s.phase = 1
+        marrow.Core.log(.Info, "POWAH_OFFSCREEN_STARTED")
+        return
+    }
+    let cell = energy(5, 101, 2)
+    let remote = marrow.WorldRead.is_loaded(0, 10, 0)
+    let full = marrow.WorldRead.heightmap_y(0, marrow.HEIGHTMAP_WORLD_SURFACE, 166, 4).is_some()
+    let bit = 1u32 << ((if full { 2u32 } else { 0u32 }) + (if remote { 1u32 } else { 0u32 }))
+    if s.seen & bit == 0 {
+        s.seen |= bit
+        marrow.Core.log(.Info, "POWAH_RESIDENCE full=$full mirror=$remote")
+    }
+    let local = if remote { energy(166, 101, 4) } else { -1i64 }
+    if !ts.runs_normally {
+        if s.freeze == 0 { s.trail = cell }
+        if s.trail != cell { s.bad("power moved on a frozen tick"); return }
+        s.freeze += 1
+        if s.freeze == 3 { marrow.Core.log(.Info, "POWAH_FREEZE_OK") }
+        return
+    }
+    s.freeze = 0
+    s.running += 1
+    if !full && !remote { s.away += 1 }
+    if !remote { s.ready += 1 }
+    if s.away == 45 && !full && !remote { marrow.Core.log(.Info, "POWAH_ISOLATED_OK") }
+    if s.phase == 1 {
+        if !remote {
+            if s.last_cell <= 0 || s.before <= 0 { s.bad("missing initial transfer"); return }
+            s.phase = 2
+            s.absent = 1
+            marrow.Core.log(.Info, "POWAH_REMOTE_GONE ticks=${s.running} retained=${s.last_cell} generator=${s.before}")
+        } else {
+            if cell < 0 || local < 0 { return }
+            s.last_cell = cell
+            s.before = local
+            s.sun = energy(166, 101, 6)
+        }
+        return
+    }
+    if s.phase == 2 {
+        if !remote || local < 0 {
+            s.absent += 1
+            if cell != s.last_cell { s.bad("delivery across unloaded route"); return }
+            return
+        }
+        if !at(0, 101, 1, "minecraft:andesite") {
+            s.phase = 1
+            s.absent = 0
+            s.sun = energy(166, 101, 6)
+            s.last_cell = cell
+            s.before = local
+            return
+        }
+        let solar = energy(166, 101, 6)
+        let total = cell + energy(166, 101, 2)
+        let target = (s.running - (if s.mode == 1 { 0i64 } else { s.ready })) * 20
+        marrow.Core.log(.Info, "POWAH_RETURN ticks=${s.running} absent=${s.ready} away=${s.away} final_gap=${s.absent} target=$target actual=$local network=$total sun=${s.sun}->$solar")
+        if s.away < 100 || s.absent < 100 || s.running >= 990 || local < target - 40 || local > target + 40
+            || total < target - 40 || total > target + 40 || solar > s.sun + 60 || solar < s.sun
+            || view(166, 101, 4, ITEM, 1).amount != 2 { s.bad("closed time, sky or split conservation"); return }
+        s.phase = 3
+        s.since = s.running
+    }
+    if s.phase == 3 && s.running > s.since + 12 {
+        let net = energy(166, 101, 2) + cell
+        if cell <= s.last_cell || net != local { s.bad("rejoin and routing"); return }
+        marrow.Core.log(.Info, "POWAH_OFFSCREEN_OK stored=$local route=$net cell=$cell")
+        s.phase = 255
+    }
+}

@@ -1,0 +1,141 @@
+namespace powah_peer
+
+// Independent input/output examples. No calls to the implementation
+// or its recipe tables. The only boundary is the public machine ports.
+priv fn bill(n: u64) -> i64 {
+    let costs = [10000i64, 120000, 120000, 300000, 1000000, 20000000, 50000, 10000, 500000, 2000,
+        25000, 50000, 100000, 25000, 50000, 100000]
+    costs[n]
+}
+
+priv fn supply_orb(n: u64, x: i32) -> bool needs { marrow.WorldWrite } {
+    match n {
+        0 => put(x, 121, 20, "minecraft:gold_ingot", 1) == 1 && put(x, 121, 20, "minecraft:iron_ingot", 1) == 1,
+        1 => put(x, 121, 20, "minecraft:blaze_rod", 1) == 1,
+        2 => {
+            for _ in 0u8..4u8 { if put(x, 121, 20, "minecraft:blaze_powder", 4) != 1 { return false } }
+            true
+        },
+        3 => put(x, 121, 20, "minecraft:diamond", 1) == 1,
+        4 => put(x, 121, 20, "minecraft:emerald", 1) == 1,
+        5 => put(x, 121, 20, "minecraft:redstone_block", 1) == 1
+            && put(x, 121, 20, "powah:blazing_crystal_block", 1) == 1
+            && put(x, 121, 20, "minecraft:nether_star", 1) == 1 && put(x, 121, 20, "minecraft:redstone_block", 1) == 1,
+        6 => put(x, 121, 20, "powah:capacitor_basic_tiny", 1) == 1
+            && put(x, 121, 20, "minecraft:ender_eye", 1) == 1 && put(x, 121, 20, "powah:dielectric_casing", 1) == 1,
+        7 => put(x, 121, 20, "minecraft:blue_ice", 1) == 1 && put(x, 121, 20, "minecraft:blue_ice", 1) == 1,
+        8 => put(x, 121, 20, "minecraft:snowball", 1) == 1,
+        9 => put(x, 121, 20, "powah:uraninite_raw", 1) == 1,
+        _ => {
+            let prefix = if n < 13 { "" } else { "deepslate_" }
+            let end = match (n - 10) % 3 { 0 => "_poor", 1 => "", _ => "_dense" }
+            put(x, 121, 20, "powah:${prefix}uraninite_ore$end", 1) == 1
+        },
+    }
+}
+
+priv fn check_orbs() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let products = ["steel_energized", "crystal_blazing", "crystal_blazing", "crystal_niotic", "crystal_spirited",
+        "crystal_nitro", "ender_core", "dry_ice", "charged_snowball", "uraninite", "uraninite", "uraninite",
+        "uraninite", "uraninite", "uraninite", "uraninite"]
+    let counts = [2i64, 1, 1, 1, 1, 16, 1, 1, 1, 2, 3, 5, 10, 3, 5, 10]
+    for n in 0u64..16u64 {
+        let x = 4 + n.to_i32() * 8
+        let result = view(x, 121, 20, ITEM, 0)
+        let left = energy(x, 120, 18) + energy(x, 121, 18)
+        if result.resource_hash != prim.id_hash_full("powah:${products[n]}") || result.amount != counts[n] || left != 271 {
+            marrow.Core.log(.Error, "POWAH_TEST_FAILED orb=$n actual=${result.resource_hash} x${result.amount} leftover=$left")
+            return false
+        }
+        if marrow.WorldWrite.port_extract(0, x, 121, 20, 0, ITEM, result.resource_hash, 0, 64, true) != counts[n]
+            || marrow.WorldWrite.port_extract(0, x, 121, 20, 0, ITEM, result.resource_hash, 0, 64, false) != counts[n]
+            || marrow.WorldWrite.port_extract(0, x, 121, 20, 0, ITEM, result.resource_hash, 0, 64, false) != 0 { return false }
+    }
+    true
+}
+
+priv fn Test.lines_start(mut t: Test) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Core } {
+    if energy(91, 121, 6) != 9000000000000000000 || fill(91, 121, 6, FE, ENERGY, 1000, false) != 0
+        || put(91, 121, 6, "powah:energy_cell_creative", 1) != 0
+        || put(91, 121, 6, "powah:battery_nitro", 1) != 1 || put(91, 121, 6, "powah:energy_hopper_starter", 1) != 1 {
+        t.fail("creative inputs"); return
+    }
+    let water = prim.id_hash_full("minecraft:water")
+    let lava = prim.id_hash_full("minecraft:lava")
+    for n in 0u64..7u64 {
+        let x = 4 + 8 * n.to_i32()
+        t.initial_sun[n] = energy(x, 121, 11)
+        if put(x, 121, 2, "minecraft:coal", 1) != 1 || fill(x, 121, 5, TANK, lava, 81000, false) != 81000
+            || fill(x, 121, 8, TANK, water, 81000, false) != 81000 || t.initial_sun[n] < 0 {
+            t.fail("line inputs"); return
+        }
+    }
+    for n in 0u64..16u64 {
+        let x = 4 + 8 * n.to_i32()
+        if !supply_orb(n, x) { t.fail("orb ingredients"); return }
+    }
+    marrow.Core.log(.Info, "POWAH_LINES_READY")
+}
+
+priv fn Test.check_lines(t: Test) -> bool needs { marrow.WorldRead, marrow.Core } {
+    let coal = [400i64, 1600, 4000, 16000, 40000, 48000, 48000]
+    let lava = [380i64, 1520, 3800, 14800, 38000, 90000, 90000]
+    let sun = [400i64, 1200, 2000, 4000, 8000, 16000, 40000]
+    for n in 0u64..7u64 {
+        let x = 4 + 8 * n.to_i32()
+        let stored = energy(x + 2, 121, 2)
+        let mag = energy(x, 121, 5)
+        let heat = energy(x, 121, 8)
+        let solar = energy(x, 121, 11) - t.initial_sun[n]
+        marrow.Core.log(.Info, "POWAH_LINE grade=$n cell=$stored mag=$mag heat=$heat sun=$solar")
+        if stored != coal[n] || mag != lava[n] || heat != sun[n] * 4 / 5 || solar != sun[n]
+            || energy(x, 121, 2) != 0 { return false }
+    }
+    true
+}
+
+pub fn Test.lines(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if t.line_tick > 160 || t.status == 999 || !marrow.WorldRead.is_loaded(0, 0, 0) { return }
+    if t.line_tick == 0 {
+        if !at(0, 121, 0, "minecraft:lapis_block") || energy(124, 120, 18) < 0 { return }
+        t.lines_start()
+        if t.status == 999 { return }
+    }
+    if t.line_tick < 11 {
+        for n in 0u64..16u64 {
+            let x = 4 + 8 * n.to_i32()
+            let due = bill(n) + 271 - 2000000 * t.line_tick.to_i64()
+            if due <= 0 { continue }
+            let pay = std.num.min(due, 2000000i64)
+            if fill(x, 120, 18, FE, ENERGY, pay, true) != pay || fill(x, 120, 18, FE, ENERGY, pay, false) != pay {
+                t.fail("orb payment"); return
+            }
+        }
+    }
+    if t.line_tick == 1 {
+        let battery = view(91, 121, 6, ITEM, 0)
+        let hopper = view(91, 121, 6, ITEM, 1)
+        if device_fe(battery.meta_id) != 2000000000 || device_fe(hopper.meta_id) != 1000
+            || energy(91, 121, 6) != 9000000000000000000 || energy(90, 121, 6) < 2000000 {
+            t.fail("creative charge or receiver rate"); return
+        }
+        if marrow.WorldWrite.port_extract(0, 91, 121, 6, 2, ITEM, battery.resource_hash, battery.meta_id, 1, false) != 1
+            || marrow.WorldWrite.port_insert(0, 93, 121, 6, 2, ITEM, battery.resource_hash, battery.meta_id, 1, false) != 1 {
+            t.fail("creative handoff"); return
+        }
+    }
+    if t.line_tick == 20 {
+        let battery = view(93, 121, 6, ITEM, 0)
+        if energy(93, 121, 6) != 1000 || device_fe(battery.meta_id) != 1999999000 {
+            t.fail("discharger buffer"); return
+        }
+        marrow.Core.log(.Info, "POWAH_CREATIVE_OK")
+        if !t.check_lines() { t.fail("multi-tier production"); return }
+        marrow.Core.log(.Info, "POWAH_SEVEN_TIERS_OK")
+    }
+    if t.line_tick == 160 {
+        if !check_orbs() { t.fail("orb settlement"); return }
+        marrow.Core.log(.Info, "POWAH_SIXTEEN_ORBS_OK")
+    }
+    t.line_tick += 1
+}

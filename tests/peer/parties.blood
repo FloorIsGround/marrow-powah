@@ -1,0 +1,77 @@
+namespace powah_peer
+
+// Multiplayer probes are armed only by the corresponding wool marker.
+// The server checks machine ports and remote menu state, independent
+// of what is drawn by the two clients.
+pub fn Test.parties(mut t: Test) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Core } {
+    if !marrow.WorldRead.is_loaded(0, 0, 0) { return }
+    let state = marrow.WorldRead.get_block(0, 2, 267, 2)
+    if state == 0 || state == t.marker { return }
+    t.marker = state
+    let cases = ["white", "orange", "yellow", "green", "blue", "purple", "red", "cyan",
+        "pink", "lime", "brown", "light_blue", "light_gray", "gray", "magenta", "black"]
+    let phase = 99u64
+    for i in 0u64..cases.len() {
+        let color = cases[i]
+        if at(2, 267, 2, "minecraft:${color}_wool") { phase = i; break }
+    }
+    if phase == 99 { return }
+    let a = view(4, 271, 6, FE, 0)
+    let b = view(10, 271, 6, FE, 0)
+    let list = [0u32; 3]
+    let n = marrow.WorldRead.player_list(mut list)
+    let opened = 0u32
+    for j in 0u64..std.num.min(3u64, n.to_u64()) {
+        if marrow.WorldRead.player_open_menu(list[j]) is .Some(menu) {
+            if !menu.is_vanilla_container && menu.owner_mod_hash == prim.id_hash_full("powah") { opened += 1 }
+        }
+    }
+    let ok = n == 2
+    if phase == 0 {
+        ok = ok && opened == 2 && a.capacity == 1000000 && b.capacity == 4000000 && a.amount == 0 && b.amount == 0
+            && fill(4, 271, 6, FE, ENERGY, 997, false) == 997 && fill(10, 271, 6, FE, ENERGY, 47, false) == 47
+    } else if phase == 1 {
+        ok = ok && opened == 2 && a.amount == 0 && a.capacity == 0 && b.amount == 47 && b.capacity == 4000000
+            && fill(4, 271, 6, FE, ENERGY, 1, false) == 0
+    } else if phase >= 2 && phase <= 4 {
+        ok = ok && a.capacity == 1000000 && b.capacity == 4000000 && a.amount == 997 && b.amount == 47
+            && opened == (if phase == 3 { 0u32 } else { 2u32 })
+    } else if phase == 5 {
+        let item = view(7, 271, 6, ITEM, 0)
+        ok = ok && opened == 2 && item.amount == 1 && item.resource_hash == prim.id_hash_full("powah:battery_starter")
+    } else if phase == 6 {
+        ok = ok && opened == 2 && view(7, 271, 6, ITEM, 0).amount == 0
+    } else if phase == 7 {
+        ok = ok && opened == 0 && energy(7, 271, 6) < 0
+    } else if phase == 8 {
+        let ea = energy(4, 270, 9)
+        let eb = energy(10, 270, 9)
+        marrow.Core.log(.Info, "POWAH_GATE owner1=$ea owner2=$eb")
+        ok = ok && opened == 0 && ea == 997 && eb == 47 && a.amount == 0 && b.amount == 0
+    } else {
+        let receiver = -1i64
+        let unrelated = -1i64
+        let away = false
+        for j in 0u64..std.num.min(3u64, n.to_u64()) {
+            let h = marrow.WorldRead.player_slot_get(list[j], 10)
+            if h.key.bits == prim.id_hash_full("powah:battery_starter") {
+                receiver = device_fe(h.aux_val.to_u32())
+                away = marrow.WorldRead.player_dim(list[j]) != 0
+            }
+            if h.key.bits == prim.id_hash_full("powah:battery_basic") { unrelated = device_fe(h.aux_val.to_u32()) }
+        }
+        let source = energy(4, 271, 13)
+        marrow.Core.log(.Info, "POWAH_AIR phase=$phase away=$away owner=$receiver other=$unrelated sender=$source")
+        ok = ok && unrelated == 0 && opened == 0 && a.amount == 0 && b.amount == 0
+        let before = if phase == 9 { 0i64 } else if phase <= 12 { 893i64 } else if phase <= 14 { 1697i64 } else { 2422i64 }
+        ok = ok && receiver == before && source == (if phase == 12 { 804i64 } else { 0i64 })
+            && away == (phase == 11 || phase == 12 || phase >= 14)
+        let deposit = match phase { 9 => 893i64, 11 => 804i64, 14 => 725i64, _ => 0i64 }
+        if deposit > 0 && ok { ok = fill(4, 271, 13, FE, ENERGY, deposit, false) == deposit }
+    }
+    if ok {
+        marrow.Core.log(.Info, "POWAH_PARTY_${phase}_OK")
+    } else {
+        marrow.Core.log(.Error, "POWAH_TEST_FAILED phase=$phase players=$n menus=$opened a=${a.amount}/${a.capacity} b=${b.amount}/${b.capacity}")
+    }
+}

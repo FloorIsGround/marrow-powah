@@ -20,7 +20,7 @@ priv fn add_item(mut pack: content.ContentPackBuilder, path: str, block: bool, s
 
 priv fn base_block() -> content.BlockDef {
     content.BlockDef {
-        id_hash: 0, name_off: 0, name_len: 0, hardness: 2.0, blast_res: 6.0,
+        id_hash: 0, name_off: 0, name_len: 0, hardness: 2.0, blast_res: 20.0,
         light_level: 0, min_tool_tier: content.TOOL_TIER_WOOD,
         tool_kind_mask: content.TOOL_PICKAXE, render_layer: content.RENDER_SOLID,
         flags: content.BLK_TICKLESS | content.BLK_OPAQUE | content.BLK_REQUIRES_TOOL,
@@ -34,12 +34,13 @@ priv fn mineral(mut pack: content.ContentPackBuilder, path: str, ore: bool) {
     if ore {
         def.min_tool_tier = content.TOOL_TIER_IRON
         sound = .Stone
+        def.blast_res = 8.0
         def.hardness = match path {
             "uraninite_ore_poor" => 3.0, "uraninite_ore" => 3.2, "uraninite_ore_dense" => 4.0,
-            _ => { sound = .Deepslate; 4.5 },
+            _ => { sound = .Deepslate; def.blast_res = 3.0; 4.5 },
         }
     }
-    if path == "dry_ice" { def.map_color = 0xFF97CBF5; sound = .Stone }
+    if path == "dry_ice" { def.map_color = 0xFF97CBF5; def.blast_res = 8.0; sound = .Stone }
     pack.add_block_with_sound(NS, path, def, sound)
     add_item(mut pack, path, true, 64, 0)
 }

@@ -1,0 +1,43 @@
+"""An emerald becomes a Spirited Crystal using sunlight stored in four cells."""
+from play import act, action, click, cmd, key, put, wait
+from workshop import base, block, camera, finish, hide, picture
+
+base(dark=True)
+cmd("time set 18000")
+block(0, 64, 0, "chiseled_tuff_bricks")
+block(0, 65, 0, "powah:energizing_orb")
+for side, depth, tier in ((-1, -1, "hardened"), (1, -1, "blazing"), (-1, 1, "niotic"), (1, 1, "spirited")):
+    x, z = side * 2, depth * 2
+    block(x, 64, z, "powah:energy_cell_niotic")
+    block(x, 65, z, f"powah:energizing_rod_{tier}[facing=up]")
+    block(x + side, 64, z, "powah:energy_cable_niotic")
+    block(x + side, 65, z, "powah:solar_panel_nitro")
+put(0, "emerald")
+act("look", at=[0.5, 65.55, 0.5])
+click(5)
+action("tree_has", id="mod:powah/top_hover_bar", label="Energizing Orb")
+hide()
+camera(0.50, 65.95, -4.72, [0.5, 65.15, 0.5])
+cmd("time set 10100")
+wait(22)
+picture("infusion")
+camera(-0.12, 65.6, -4.58, [0.5, 65.42, 0.5], 4)
+picture("prism")
+camera(0.4, 64.48, -1.28, [0.5, 65.58, 0.5], 3)
+picture("orb")
+wait(8)
+picture("facet")
+wait(8)
+picture("emerald")
+for _ in range(7):
+    wait(35)
+picture("crystal")
+key("F1")
+cmd("tp @p 0.5 64 -2.4 0 0")
+cmd("gamemode survival @p")
+wait(15)
+act("look", at=[0.5, 65.55, 0.5])
+action("tree_has", id="mod:powah/top_hover_bar", label="Energizing Orb")
+click()
+cmd("execute if items entity @p hotbar.0 powah:crystal_spirited[count=1] run setblock 0 62 1 emerald_block")
+finish("infusion", [dict(type="block_state", pos=[0, 62, 1], block="minecraft:emerald_block")])

@@ -1,0 +1,41 @@
+namespace powah_peer
+
+// Read the same 9x9 sample of newly generated overworld chunks as the
+// reference survey. One chunk per server tick bounds the work of the probe.
+pub fn Test.survey(mut t: Test) needs { marrow.WorldRead, marrow.Core } {
+    if t.column >= 81 || !marrow.WorldRead.is_loaded(0, 8, 8) || !at(128, 210, 128, "minecraft:diamond_block") { return }
+    let x = 8 + (t.column % 9).to_i32()
+    let z = 8 + (t.column / 9).to_i32()
+    if !marrow.WorldRead.is_loaded(0, x, z) { return }
+    let keys = ["powah:uraninite_ore_poor", "powah:uraninite_ore", "powah:uraninite_ore_dense",
+        "powah:deepslate_uraninite_ore_poor", "powah:deepslate_uraninite_ore", "powah:deepslate_uraninite_ore_dense"]
+    let ids = [0u32; 6]
+    for i in 0u64..6u64 {
+        let .Some(state) = marrow.WorldRead.block_state_id(keys[i]) else { t.fail("ore state"); t.column = 81; return }
+        ids[i] = state
+    }
+    let tally = [0u32; 6]
+    let blocks = [0u32; 4096]
+    for section in 0i32..10i32 {
+        if marrow.WorldRead.get_blocks(0, x * 16, section * 16 - 64, z * 16, 16, 16, 16, mut blocks) != 4096 { return }
+        for state in blocks {
+            if state == marrow.BLOCK_UNLOADED { return }
+            for i in 0u64..6u64 {
+                if state == ids[i] { tally[i] += 1 }
+            }
+        }
+    }
+    for i in 0u64..6u64 { t.ores[i] += tally[i] }
+    t.column += 1
+    if t.column % 9 == 0 {
+        marrow.Core.log(.Info, "POWAH_SURVEY n=${t.column} stone=${t.ores[0]}/${t.ores[1]}/${t.ores[2]} deep=${t.ores[3]}/${t.ores[4]}/${t.ores[5]}")
+    }
+    // Dense veins are deep enough that only the deepslate variant
+    // occurred in the reference sample. Stone is valid but not required.
+    if t.column == 81 {
+        if t.ores[0] == 0 || t.ores[1] == 0 || t.ores[3] == 0 || t.ores[4] == 0 || t.ores[5] == 0 {
+            t.fail("missing ore band"); return
+        }
+        marrow.Core.log(.Info, "POWAH_NATURAL_ORES_OK")
+    }
+}

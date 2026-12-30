@@ -1,0 +1,44 @@
+namespace powah_peer
+
+// The six samples cover charge, carry, place, dismantle, replace and
+// harvest. Count every copy, including offhand and carried stack.
+pub fn Test.hands(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if t.hand_step == 999 || t.hand_step >= 6 || !marrow.WorldRead.is_loaded(0, 0, 0) { return }
+    let marker = match t.hand_step {
+        0 => "minecraft:yellow_wool", 1 => "minecraft:green_wool", 2 => "minecraft:blue_wool",
+        3 => "minecraft:cyan_wool", 4 => "minecraft:purple_wool", _ => "minecraft:magenta_wool",
+    }
+    if !at(0, 61, 0, marker) { return }
+    let list = [0u32; 2]
+    if marrow.WorldRead.player_list(mut list) != 1 { return }
+    let total = 0i64
+    let copies = 0i64
+    let battery = -1i64
+    let second = 0i64
+    for j in 0u16..42u16 {
+        if j >= 36 && j < 40 { continue }
+        let h = marrow.WorldRead.player_slot_get(list[0], j)
+        if h.amount <= 0 || h.key.bits == 0 { continue }
+        let fe = device_fe(h.aux_val.to_u32())
+        if h.key.bits == prim.id_hash_full("powah:battery_starter") { battery = fe }
+        if h.key.bits == prim.id_hash_full("powah:battery_basic") { second = fe }
+        if h.key.bits == prim.id_hash_full("powah:energy_cell_basic") { copies += h.amount }
+        if fe != 0 || h.key.bits == prim.id_hash_full("powah:energy_cell_basic") {
+            marrow.Core.log(.Info, "POWAH_SAMPLE slot=$j fe=$fe")
+        }
+        total += fe
+    }
+    let stored = energy(0, 65, 0)
+    if stored > 0 { total += stored }
+    let want = if t.hand_step == 0 { 48000i64 } else { 0i64 }
+    let placed = t.hand_step == 2 || t.hand_step == 4
+    let count = if t.hand_step == 0 || placed { 0i64 } else { 1i64 }
+    marrow.Core.log(.Info, "POWAH_HAND step=${t.hand_step} cells=$copies first=$battery second=$second total=$total stored=$stored")
+    if copies == count && battery == want && second == 0 && total == 48000
+        && (if placed { stored == 48000 } else { stored <= 0 }) {
+        let .Some(emerald) = marrow.WorldRead.block_state_id("minecraft:emerald_block") else { return }
+        marrow.WorldWrite.set_block(0, t.hand_step.to_i32(), 62, 0, emerald)
+        if t.hand_step == 5 { marrow.Core.log(.Info, "POWAH_PORTABLE_OK") }
+    } else { marrow.Core.log(.Error, "POWAH_TEST_FAILED player inventory conservation") }
+    t.hand_step += 1
+}

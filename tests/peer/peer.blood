@@ -1,0 +1,245 @@
+namespace powah_peer
+
+// No imports from Powah. These checks must use the exported machine
+// interfaces a pack author can use from another mod.
+pub const FE: u64 = marrow.PORT_DOMAIN_ENERGY
+pub const ITEM: u64 = marrow.PORT_DOMAIN_ITEM
+pub const TANK: u64 = marrow.PORT_DOMAIN_FLUID
+pub const ENERGY: u64 = marrow.PORT_ENERGY_RESOURCE_HASH
+
+pub struct Test {
+    pub line_tick: u64
+    pub initial_sun: [i64; 7]
+    pub column: u32
+    pub ores: [u32; 6]
+    pub reactor_step: u64
+    pub marker: u32
+    pub object_marker: u32
+    pub hand_step: u32
+    pub sleep: SleepCase
+    pub status: u32
+    pub age: u64
+    pub ticks: u64
+    pub source: i64
+    pub retained: i64
+    pub pending: bool
+}
+
+pub fn trial() -> Test {
+    Test { line_tick: 0, initial_sun: [0i64; 7], column: 0, ores: [0u32; 6], object_marker: 0, reactor_step: 0, marker: 0, hand_step: 0, sleep: sleep_case(), status: 0, age: 0, ticks: 0, source: 0, retained: 0, pending: false }
+}
+
+pub fn at(x: i32, y: i32, z: i32, key: str) -> bool needs { marrow.WorldRead } {
+    let .Some(state) = marrow.WorldRead.block_state_id(key) else { return false }
+    marrow.WorldRead.get_block(0, x, y, z) == state
+}
+
+pub fn view(x: i32, y: i32, z: i32, domain: u64, slot: u32) -> marrow.PortSlotView needs { marrow.WorldRead } {
+    let slots = [marrow.port_slot_view_empty()]
+    if marrow.WorldRead.port_slots_query(0, x, y, z, prim.FACE_NONE, domain, slot, mut slots) <= slot {
+        slots[0].amount = -1
+    }
+    slots[0]
+}
+
+pub fn energy(x: i32, y: i32, z: i32) -> i64 needs { marrow.WorldRead } {
+    view(x, y, z, FE, 0).amount
+}
+
+pub fn fill(x: i32, y: i32, z: i32, domain: u64, key: u64, amount: i64, simulate: bool)
+    -> i64 needs { marrow.WorldWrite } {
+    marrow.WorldWrite.port_insert(0, x, y, z, 4, domain, key, 0, amount, simulate)
+}
+
+pub fn put(x: i32, y: i32, z: i32, key: str, amount: i64) -> i64 needs { marrow.WorldWrite } {
+    fill(x, y, z, ITEM, prim.id_hash_full(key), amount, false)
+}
+
+pub fn Test.fail(mut t: Test, problem: str) needs { marrow.Core } {
+    marrow.Core.log(.Error, "POWAH_TEST_FAILED phase=${t.status} $problem")
+    t.status = 999
+}
+
+pub fn Test.first(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let coal = prim.id_hash_full("minecraft:coal")
+    let lava = prim.id_hash_full("minecraft:lava")
+    let water = prim.id_hash_full("minecraft:water")
+    if fill(2, 101, 2, ITEM, coal, 2, true) != 2 || view(2, 101, 2, ITEM, 1).amount != 0 {
+        t.fail("fuel simulation"); return
+    }
+    if put(2, 101, 2, "minecraft:stone", 1) != 0 || put(2, 101, 2, "minecraft:coal", 2) != 2
+        || view(2, 101, 2, ITEM, 1).amount != 2 || fill(2, 101, 2, FE, ENERGY, 500, false) != 0 {
+        t.fail("fuel entry or generator side"); return
+    }
+    if fill(2, 101, 4, TANK, water, 81000, false) != 0 || fill(2, 101, 6, TANK, lava, 81000, false) != 0
+        || fill(2, 101, 4, TANK, lava, 80, false) != 0 || fill(2, 101, 4, TANK, lava, 81000, false) != 81000
+        || fill(2, 101, 6, TANK, water, 81000, false) != 81000 {
+        t.fail("fluid filters or volume"); return
+    }
+    if fill(2, 101, 12, FE, ENERGY, 1001, true) != 1000 || energy(2, 101, 12) != 0
+        || fill(2, 101, 12, FE, ENERGY, 913, false) != 913 || fill(2, 101, 12, FE, coal, 1, false) != 0 {
+        t.fail("FE simulation or limit"); return
+    }
+    if put(9, 102, 8, "minecraft:iron_ingot", 2) != 1 || put(9, 102, 8, "minecraft:gold_ingot", 1) != 1
+        || marrow.WorldWrite.port_extract(0, 9, 102, 8, 0, ITEM, prim.id_hash_full("minecraft:iron_ingot"), 0, 1, false) != 0
+        || fill(9, 101, 6, FE, ENERGY, 15000, false) != 15000 {
+        t.fail("orb input or rod supply"); return
+    }
+    if put(9, 101, 2, "minecraft:coal", 1) != 1 { t.fail("cable setup"); return }
+    marrow.Core.log(.Info, "POWAH_FILTERS_OK")
+    t.status = 1
+    t.age = 0
+}
+
+pub fn Test.verify(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let stored = energy(4, 101, 2)
+    let mag = energy(2, 101, 4)
+    let thermo = energy(2, 101, 6)
+    let solar = energy(2, 101, 8)
+    let west = energy(11, 101, 2)
+    let north = energy(10, 101, 1)
+    let rod = energy(9, 102, 6)
+    let result = view(9, 102, 8, ITEM, 0)
+    let n = result.amount
+    marrow.Core.log(.Info, "POWAH_READINGS ticks=${t.age} fuel=$stored mag=$mag heat=$thermo sun=$solar split=$west,$north rod=$rod orb=$n")
+    if stored != t.age.to_i64() * 20 || energy(2, 101, 2) != 0 || view(2, 101, 2, ITEM, 1).amount != 1 {
+        t.fail("coal transfer"); return
+    }
+    if west != 24000 || north != 24000 || energy(9, 101, 2) != 0 {
+        t.fail("split cable conservation"); return
+    }
+    if mag != 90000 || thermo != t.age.to_i64() * 16 || view(2, 101, 6, TANK, 0).amount != 999 * 81
+        || view(2, 101, 4, TANK, 0).amount != 0 {
+        t.fail("thermal, lava or tank consumption"); return
+    }
+    if solar < 800 || solar > 20000 { t.fail("unshaded solar"); return }
+    if n != 2 || result.resource_hash != prim.id_hash_full("powah:steel_energized") || rod != 5000 {
+        t.fail("energizing conservation"); return
+    }
+    if marrow.WorldWrite.port_extract(0, 9, 102, 8, 0, ITEM, result.resource_hash, 0, 2, true) != 2
+        || view(9, 102, 8, ITEM, 0).amount != 2 { t.fail("orb simulated extraction"); return }
+    marrow.Core.log(.Info, "POWAH_GENERATION_OK")
+    t.status = 2
+}
+
+pub fn Test.restart(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if energy(2, 101, 12) != 913 || energy(2, 101, 4) != 90000 || energy(9, 102, 6) != 5000
+        || view(9, 102, 8, ITEM, 0).amount != 2 || energy(4, 101, 2) < 1000 {
+        t.fail("stored power and orb output"); return
+    }
+    let steel = prim.id_hash_full("powah:steel_energized")
+    if marrow.WorldWrite.port_extract(0, 9, 102, 8, 0, ITEM, steel, 0, 5, false) != 2
+        || marrow.WorldWrite.port_extract(0, 9, 102, 8, 0, ITEM, steel, 0, 1, false) != 0 {
+        t.fail("orb duplicate extraction"); return
+    }
+    marrow.Core.log(.Info, "POWAH_RESTART_OK")
+    t.status = 3
+}
+
+pub fn Test.lifecycle(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if marrow.WorldRead.server_tick_state() is .Some(ts) { if !ts.runs_normally { return } }
+    if t.status == 3 {
+        if !at(0, 101, 0, "minecraft:copper_block") { return }
+        let g = energy(2, 101, 2)
+        let c = energy(4, 101, 2)
+        if energy(3, 101, 2) >= 0 || g < 0 || c < 1000 { t.fail("cable break setup"); return }
+        t.source = g
+        t.retained = c
+        t.age = 0
+        t.status = 4
+        return
+    }
+    if t.status == 4 {
+        t.age += 1
+        let g = energy(2, 101, 2)
+        let c = energy(4, 101, 2)
+        if energy(3, 101, 2) >= 0 || c != t.retained { t.fail("power crossed removed cable"); return }
+        if t.age == 15 {
+            if g != t.source + 300 { t.fail("isolated furnator conservation"); return }
+            marrow.Core.log(.Info, "POWAH_CABLE_BREAK_OK gen=$g cell=$c")
+            t.status = 5
+        }
+        return
+    }
+    if t.status == 5 {
+        if !at(0, 101, 0, "minecraft:iron_block") { return }
+        let g = energy(2, 101, 2)
+        let c = energy(4, 101, 2)
+        if g < 0 || c < t.retained { t.fail("cable rebuild setup"); return }
+        t.source = g + c
+        t.age = 0
+        t.status = 6
+        return
+    }
+    if t.status == 6 {
+        t.age += 1
+        if t.age == 15 {
+            let g = energy(2, 101, 2)
+            let c = energy(4, 101, 2)
+            if g != 0 || c <= t.retained + 300 || g + c != t.source + 300 {
+                t.fail("cable rebuild conservation gen=$g cell=$c want=${t.source + 300}"); return
+            }
+            marrow.Core.log(.Info, "POWAH_REBUILD_OK cell=$c")
+            t.status = 7
+        }
+        return
+    }
+    if t.status == 7 {
+        if !at(0, 101, 0, "minecraft:redstone_block") { return }
+        let c = energy(4, 101, 2)
+        if energy(2, 101, 2) >= 0 || c <= t.retained { t.fail("machine removal port cleanup"); return }
+        t.retained = c
+        t.age = 0
+        t.status = 8
+        return
+    }
+    if t.status == 8 {
+        t.age += 1
+        let c = energy(4, 101, 2)
+        if energy(2, 101, 2) >= 0 || c != t.retained { t.fail("ghost power after machine removal"); return }
+        if t.age == 10 {
+            marrow.Core.log(.Info, "POWAH_REMOVAL_OK cell=$c")
+            t.status = 9
+        }
+    }
+}
+
+pub fn Test.run(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if t.status == 2 || t.status >= 9 || !marrow.WorldRead.is_loaded(0, 0, 0) { return }
+    if t.status >= 3 { t.lifecycle(); return }
+    if at(0, 101, 0, "minecraft:emerald_block") { t.integrate(); return }
+    if t.status == 0 {
+        let resume = at(0, 101, 0, "minecraft:diamond_block")
+        if !resume && !at(0, 101, 0, "minecraft:gold_block") { return }
+        t.ticks += 1
+        if energy(2, 101, 2) < 0 || energy(2, 101, 12) < 0 {
+            if t.ticks == 30 {
+                let v = marrow.WorldRead.port_query_neighbor(0, 1, 101, 2, 5, FE)
+                let a = energy(2, 101, 2)
+                let b = energy(2, 101, 12)
+                marrow.Core.log(.Warn, "POWAH_PORT_WAIT start=$a cell=$b owner=${v.owner_mod_slot}")
+            }
+            return
+        }
+        if resume { t.restart() } else { t.first() }
+        return
+    }
+    if marrow.WorldRead.server_tick_state() is .Some(ts) { if !ts.runs_normally { return } }
+    t.age += 1
+    if t.age == 50 { t.verify() }
+}
+
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(lease) = marrow.state_claim_server<Test>(trial) else { return }
+    lease.value.lines()
+    lease.value.survey()
+    lease.value.hands()
+    lease.value.objects()
+    lease.value.parties()
+    lease.value.reactors()
+    lease.value.sleep.run()
+    lease.value.run()
+    marrow.state_release(move lease)
+}
+
+pub fn on_shutdown() needs { marrow.Core } { marrow.state_drop_server<Test>() }

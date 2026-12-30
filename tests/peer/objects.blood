@@ -1,0 +1,28 @@
+namespace powah_peer
+
+pub fn Test.objects(mut t: Test) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if !marrow.WorldRead.is_loaded(0, 0, 0) { return }
+    let state = marrow.WorldRead.get_block(0, 6, 60, 6)
+    if state == 0 || state == t.object_marker { return }
+    t.object_marker = state
+    let list = [0u32; 2]
+    if marrow.WorldRead.player_list(mut list) != 1 { return }
+    if at(6, 60, 6, "minecraft:orange_wool") {
+        let solar = energy(0, 65, 0)
+        marrow.Core.log(.Info, "POWAH_PANEL shaded=$solar")
+        if solar == 0 { marrow.Core.log(.Info, "POWAH_DARK_OK") }
+        else { marrow.Core.log(.Error, "POWAH_TEST_FAILED covered solar") }
+    } else if at(6, 60, 6, "minecraft:purple_wool") {
+        let solar = energy(0, 65, 0)
+        marrow.Core.log(.Info, "POWAH_PANEL lens=$solar")
+        if solar > 0 { marrow.Core.log(.Info, "POWAH_LENS_OK") }
+        else { marrow.Core.log(.Error, "POWAH_TEST_FAILED lens") }
+    } else if at(6, 60, 6, "minecraft:pink_wool") {
+        let dst = marrow.WorldRead.player_slot_get(list[0], 9)
+        let energy = device_fe(dst.aux_val.to_u32())
+        marrow.Core.log(.Info, "POWAH_WIRELESS fe=$energy")
+        if dst.key.bits == prim.id_hash_full("powah:battery_starter") && energy > 0 && energy <= 1000000 {
+            marrow.Core.log(.Info, "POWAH_RADIO_OK")
+        } else { marrow.Core.log(.Error, "POWAH_TEST_FAILED transmitter") }
+    }
+}

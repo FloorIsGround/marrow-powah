@@ -1,0 +1,46 @@
+namespace fault_clock
+
+pub struct Stub {
+    pub ticks: u64
+    pub requests: u64
+}
+
+pub fn stub() -> Stub { Stub { ticks: 0, requests: 0 } }
+
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead } {
+    let .Some(ts) = marrow.WorldRead.server_tick_state() else { return }
+    if !ts.runs_normally { return }
+    let .Some(lease) = marrow.state_claim_server<Stub>(stub) else { return }
+    lease.value.ticks += 1
+    marrow.state_release(move lease)
+}
+
+// One initial, well-formed pair. The next clock response has an invalid
+// length. A consumer which credits any later interval fails the trial.
+pub fn on_service_call(_caller: u32, _caps: u64, service: u64, op: u16, req: [u8]) -> Vec<u8>
+    needs { marrow.Core } {
+    if service != marrow.service_hash("blood_marrow.sim_sched_host.v1") || req.len() != 4
+        || wire.get_u32_le(req, 0) != 1 || (op != 1 && op != 6) { return [] }
+    let .Some(lease) = marrow.state_claim_server<Stub>(stub) else { return [] }
+    let now = std.num.max(1u64, lease.value.ticks)
+    let previous = lease.value.requests
+    if op == 6 { lease.value.requests += 1 }
+    marrow.state_release(move lease)
+    if op == 1 {
+        let b = Vec.filled<u8>(24, 0)
+        b[0] = 1
+        b[10] = 31
+        b[12] = 9
+        wire.put_u64_le(mut b.view_of_mut(), 16, now)
+        return b
+    }
+    if previous != 0 { return [1u8, 0, 0] }
+    let b = Vec.filled<u8>(32, 0)
+    b[0] = 1
+    b[5] = 3
+    b[8] = 19
+    wire.put_u64_le(mut b.view_of_mut(), 16, now)
+    b
+}
+
+pub fn on_shutdown() needs { marrow.Core } { marrow.state_drop_server<Stub>() }

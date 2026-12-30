@@ -19,13 +19,13 @@ args=(run --kind server --hosts "$hosts" --marrow-runtime 0.3.26 --timeout 420
     --restart-expect-log POWAH_SWITCH_OK)
 case "$mode" in
     present)
-        cp -R "${SIM_MOD:?Point SIM_MOD to a trusted Sim Host 0.2.0 package}" "$dir/first/marrow_sim_host"
+        cp -R "${SIM_MOD:?Point SIM_MOD to a trusted Pulse package}" "$dir/first/pulse"
         flag=lime_wool
         args+=(--stage1-expect-log 'Powah unloaded=world-clock' --stage1-expect-log 'Powah settled unloaded Furnator'
             --restart-expect-log 'Powah unloaded=paused' --forbid-log 'clock continuity lost')
         ;;
     absent)
-        cp -R "${SIM_MOD:?Point SIM_MOD to a trusted Sim Host 0.2.0 package}" "$dir/second/marrow_sim_host"
+        cp -R "${SIM_MOD:?Point SIM_MOD to a trusted Pulse package}" "$dir/second/pulse"
         flag=red_wool
         args+=(--stage1-expect-log 'Powah unloaded=paused' --stage1-forbid-log 'Powah settled unloaded'
             --restart-expect-log 'Powah unloaded=world-clock')

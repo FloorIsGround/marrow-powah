@@ -14,7 +14,7 @@ cp -R "${CHARGING_MOD:?Set CHARGING_MOD}" "$dir/mods/charginggadgets"
 cp -R "${PUMP_MOD:?Set PUMP_MOD}" "$dir/mods/ranged_pumps"
 find "$dir/mods" -name "*_tests.blood" -delete
 for mod in "$dir"/mods/*; do rm -rf "$mod/tests"; done
-if [[ -n ${SIM_MOD:-} ]]; then cp -R "$SIM_MOD" "$dir/mods/marrow_sim_host"; fi
+if [[ -n ${SIM_MOD:-} ]]; then cp -R "$SIM_MOD" "$dir/mods/pulse"; fi
 args=(run --kind server --hosts "$hosts" --marrow-runtime 0.3.26 --timeout 420
     --level-type flat --level-seed 47004 --mod "$dir/mods" --out-dir "$dir/results"
     --cmd-delay 0.5 --post-cmd-wait 7 --expect-log POWAH_INTEROP_OK)

@@ -10,7 +10,7 @@ mkdir "$dir/mods"
 cp -R "$stage/packed/powah" "$dir/mods/powah"
 cp -R tests/peer "$dir/mods/powah_peer"
 if [[ -n ${SIM_MOD:-} ]]; then
-    cp -R "$SIM_MOD" "$dir/mods/marrow_sim_host"
+    cp -R "$SIM_MOD" "$dir/mods/pulse"
     expected='Powah unloaded=world-clock'
 else
     expected='Powah unloaded=paused'

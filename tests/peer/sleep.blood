@@ -72,7 +72,8 @@ pub fn SleepCase.run(mut s: SleepCase) needs { marrow.Core, marrow.WorldRead, ma
     if s.away == 45 && !full && !remote { marrow.Core.log(.Info, "POWAH_ISOLATED_OK") }
     if s.phase == 1 {
         if !remote {
-            if s.last_cell <= 0 || s.before <= 0 { s.bad("missing initial transfer"); return }
+            if cell < 0 || s.last_cell <= 0 || s.before <= 0 { s.bad("missing initial transfer"); return }
+            s.last_cell = cell
             s.phase = 2
             s.absent = 1
             marrow.Core.log(.Info, "POWAH_REMOTE_GONE ticks=${s.running} retained=${s.last_cell} generator=${s.before}")

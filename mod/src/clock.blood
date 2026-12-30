@@ -1,7 +1,7 @@
 namespace powah
 
-// This mod owns its deadlines. Sim Host 0.2.0 can certify elapsed running
-// ticks for a closed Furnator using the additive clock on service v1.
+// This mod owns its deadlines. Optional Pulse (https://github.com/FloorIsGround/marrow-pulse)
+// can certify elapsed running ticks for a closed Furnator using the additive clock on service v1.
 // No elapsed-time claim is restored from disk. Replacing a provider,
 // missing a step, changing worlds or restarting ends the interval.
 @derive(Copy, Eq)
@@ -62,9 +62,19 @@ pub fn Timeline.observe(mut t: Timeline, value: Option<Reading>, local: u64, run
     true
 }
 
+priv const CLOCK_SERVICE: str = "pulse.sim.v1"
+priv const LEGACY_CLOCK_SERVICE: str = "blood_marrow.sim_sched_host.v1"
+
+priv fn resolve_clock_service() -> Option<u64> needs { marrow.Core } {
+    let pulse = marrow.service_hash(CLOCK_SERVICE)
+    if marrow.Core.service_exists(pulse) { return .Some(pulse) }
+    let legacy = marrow.service_hash(LEGACY_CLOCK_SERVICE)
+    if marrow.Core.service_exists(legacy) { return .Some(legacy) }
+    .None
+}
+
 priv fn provider(ts: marrow.ServerTickState) -> Option<Reading> needs { marrow.Core } {
-    let service = marrow.service_hash("blood_marrow.sim_sched_host.v1")
-    if !marrow.Core.service_exists(service) { return .None }
+    let .Some(service) = resolve_clock_service() else { return .None }
     let request = [1u8, 0u8, 0u8, 0u8]
     let status = [0u8; 24]
     let clock = [0u8; 32]

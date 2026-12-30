@@ -30,11 +30,12 @@ pub fn Grid.detach(mut g: Grid, i: u64, allow_sleep: bool) needs { marrow.Core, 
 
 pub fn Grid.unload(mut g: Grid, c: Column) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
     let .Some(positions) = g.columns.remove(c) else { return }
+    let claimed = g.park_islands(c, positions)
     for j in 0u64..positions.len() {
         let p = positions[j]
         let _ = g.pending.remove(p)
         let .Some(i) = g.index.lookup(p) else { continue }
-        g.detach(i, true)
+        g.detach(i, !claimed.contains(p))
     }
     let _ = g.columns.insert(c, move positions)
 }
@@ -47,6 +48,7 @@ pub fn Grid.destroy(mut g: Grid, i: u64) -> bool needs { marrow.Core, marrow.Wor
     g.dirty = true
     g.detach(i, false)
     let _ = g.sleepers.remove(p)
+    if g.island_of.lookup(p) is .Some(island_id) { g.discard_island(island_id) }
     if !p.available() { return false }
     if g.members[i].shell_pending {
         let .Some(shell) = machine_item(g.members[i]) else { return false }
@@ -122,6 +124,9 @@ pub fn Grid.reconcile(mut g: Grid, p: Pos) -> bool needs { marrow.Core, marrow.W
         g.dirty = true
     }
     if !g.members[i].loaded {
+        if g.island_of.lookup(p) is .Some(island_id) {
+            if g.confirm_clock() { g.settle_island(island_id, true) }
+        }
         if g.sleepers.contains(p) && g.confirm_clock() { g.settle_closed(i, true) }
         g.reclassify(i)
         g.members[i].active = g.members[i].signal == 0
@@ -179,6 +184,7 @@ priv fn Grid.changes(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.
                 if g.members[i].block != id {
                     g.members[i].retire = true
                     g.detach(i, false)
+                    if g.island_of.lookup(p) is .Some(island_id) { g.discard_island(island_id) }
                     g.queue(p)
                 } else if g.members[i].s.kind is ROD | HOPPER | GATE || !g.members[i].loaded {
                     g.queue(p)

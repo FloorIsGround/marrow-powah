@@ -60,7 +60,7 @@ Native 49-page Powah Field Manual displaying crafting recipes, tier selectors, a
   - **Player Transmitter** — charges a bound player's inventory in the same dimension (**Binding Card**) or across dimensions (**Dimensional Binding Card**).
   - **Wrench** (rotate, configure, sneak-dismantle preserving stored FE), **Aerial Pearl** & **Player Aerial Pearl** (mob capture with protection for named, owned, and mounted mobs), **Charged Snowball** (lightning impact), and the **Powah Field Manual** (`powah:book`).
 - **World generation:** Natural Overworld generation for Poor, Normal, and Dense Uraninite Ore (stone and deepslate) and Dry Ice.
-- **Optional offscreen settlement ([Pulse](https://github.com/FloorIsGround/marrow-pulse)):** When installed alongside optional [Pulse](https://github.com/FloorIsGround/marrow-pulse) (`pulse` `0.1.0+`), closed, self-contained unloaded Furnators settle exact fuel/energy on reload without forcing chunk tickets or minting offline sky/network state. When absent or if a clock provider faults, Powah cleanly pauses unloaded machines.
+- **Optional offscreen settlement ([Pulse](https://github.com/FloorIsGround/marrow-pulse)):** When installed alongside optional [Pulse](https://github.com/FloorIsGround/marrow-pulse) (`pulse` `0.1.0+`, `0.1.1+` recommended), closed self-contained unloaded Furnators and strictly closed same-chunk **Furnator → Cable → Energy Cell** islands (`OP_ISLAND_UPSERT`/`OP_ISLAND_SETTLE`) settle exact fuel/energy on reload without forcing chunk tickets or minting offline sky/network state. When absent or if a clock provider faults, Powah cleanly pauses unloaded machines.
 
 ## Build or install
 

@@ -28,6 +28,7 @@ pub fn Grid.checkpoint(mut g: Grid) needs { marrow.Core, marrow.Save, marrow.Wor
     if !g.ready || g.stopped { return }
     g.drain_vanilla()
     g.settle_sleepers()
+    g.settle_islands(false)
     if !g.persist() {
         g.changed_at = g.now + 40
         marrow.Core.log(.Error, "Powah could not checkpoint machines. Retrying on the next save.")

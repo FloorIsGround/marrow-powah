@@ -78,7 +78,10 @@ pub fn Grid.advance(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.W
     if !g.ready || g.stopped || g.now >= NO_TICK - 1000 { return }
     g.now += 1
     if !g.timeline.probed && g.timeline.enabled { let _ = g.confirm_clock() }
-    if g.sleepers.len() > 0 && g.now >= g.timeline.due { g.settle_sleepers() }
+    if (g.sleepers.len() > 0 || !g.islands.is_empty()) && g.now >= g.timeline.due {
+        g.settle_sleepers()
+        g.settle_islands(false)
+    }
     if !g.builds.is_empty() { g.build_tick() }
     g.change_modes()
     g.portable_power()

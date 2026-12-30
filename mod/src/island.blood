@@ -1,0 +1,711 @@
+namespace powah
+
+// Prototype declarative AutomationIsland integration for Pulse (`pulse.sim.v1` / v2 ops 7..9).
+// Scope: strictly closed, self-contained same-chunk `Furnator -> Cable -> Energy Cell` islands
+// with zero open cross-chunk/external ports, zero solar/sky dependency, exact divisibility
+// parity with `Grid.advance()`, strict FE conservation, and zero-invention rollback on fault.
+
+priv const OP_ISLAND_UPSERT: u16 = 7u16
+priv const OP_ISLAND_SETTLE: u16 = 8u16
+priv const OP_ISLAND_REMOVE: u16 = 9u16
+
+priv const ISLAND_FLAG_OFFSCREEN_ELIGIBLE: u16 = 1u16
+priv const SETTLE_RESP_FLAG_COMPLETED: u8 = 1u8
+priv const NODE_KIND_BUFFER: u8 = 0u8
+priv const NODE_KIND_PRODUCER: u8 = 1u8
+priv const NODE_FLAG_ENABLED: u8 = 1u8
+priv const DOMAIN_ENERGY: u64 = 1u64
+
+priv const FURN_NODE_ID: u64 = 1u64
+priv const CELL_NODE_ID: u64 = 2u64
+priv const MAX_ISLAND_SETTLE_EVENTS: u32 = 65536u32
+
+// Fixed wire sizes for a 2-node (Furnator + Cell), 1-edge island.
+priv const UPSERT_REQ_BYTES: u64 = 24u64 + 2u64 * 96u64 + 48u64 // 264 bytes
+priv const UPSERT_RESP_BYTES: u64 = 16u64
+priv const SETTLE_REQ_BYTES: u64 = 32u64
+priv const SETTLE_RESP_MAX_BYTES: u64 = 40u64 + 2u64 * 40u64 // 120 bytes
+priv const REMOVE_REQ_BYTES: u64 = 12u64
+
+pub struct ClosedIsland {
+    pub id: u64
+    pub topology_rev: u64
+    pub column: Column
+    pub furn: Pos
+    pub cell: Pos
+    pub wires: Vec<Pos>
+    pub anchor_local: u64
+    pub anchor_world_tick: u64
+    pub anchor_epoch: u64
+    pub anchor_instance: u32
+    pub init_credit: u64
+    pub init_piece: u64
+    pub init_count: u64
+    pub fuel_price: u64
+    pub init_fuel_fe: u64
+    pub init_furn_charge: u64
+    pub init_cell_charge: u64
+    pub before_total_fe: u64
+}
+
+@derive(Copy, Eq)
+pub struct SettledIslandPair {
+    pub settled_world_tick: u64
+    pub simulated_ticks: u64
+    pub settlement_seq: u64
+    pub after_fuel_fe: u64
+    pub after_furn_charge: u64
+    pub after_cell_charge: u64
+}
+
+priv fn checked_add(a: u64, b: u64) -> Option<u64> {
+    if a > NO_TICK - b { return .None }
+    .Some(a + b)
+}
+
+priv fn checked_mul(a: u64, b: u64) -> Option<u64> {
+    if a == 0 || b == 0 { return .Some(0) }
+    if a > NO_TICK / b { return .None }
+    .Some(a * b)
+}
+
+priv fn has_screen(g: Grid, p: Pos) -> bool {
+    for j in 0u64..g.screens.len() {
+        if g.screens[j].p == p { return true }
+    }
+    false
+}
+
+priv fn has_cached_peer(g: Grid, node_idx: u64) -> bool {
+    for k in 0u64..g.peers.len() {
+        if g.peers[k].contact.node == node_idx { return true }
+    }
+    false
+}
+
+priv fn external_energy_peer(p: Pos, face: u8, self_slot: u32) -> bool needs { marrow.WorldRead } {
+    // Note: during `Grid.unload(c)`, `is_loaded(c)` is already `false`, so we cannot
+    // fail closed on `!q.available()`. Callers already enforce `q.column() == c` and
+    // `!g.rebuild && g.scan_due > 0` + `has_cached_peer(g, i)` before checking live PortBus.
+    let v = marrow.WorldRead.port_query_neighbor(p.dim, p.x, p.y, p.z, face, marrow.PORT_DOMAIN_ENERGY)
+    v.present && v.domain == marrow.PORT_DOMAIN_ENERGY && v.owner_mod_slot.to_u32() != self_slot
+}
+
+pub fn encode_furnator_cell_upsert(
+    island_id: u64,
+    topology_rev: u64,
+    fuel_fe: u64,
+    furn_charge: u64,
+    furn_cap: u64,
+    furn_output: u64,
+    cell_charge: u64,
+    cell_cap: u64,
+    edge_rate: u64,
+    mut dst: [u8],
+) -> bool {
+    if dst.len() < UPSERT_REQ_BYTES { return false }
+    for i in 0u64..UPSERT_REQ_BYTES { dst[i] = 0u8 }
+    wire.put_u16_le(mut dst, 0u64, 1u16)
+    wire.put_u16_le(mut dst, 2u64, ISLAND_FLAG_OFFSCREEN_ELIGIBLE)
+    wire.put_u64_le(mut dst, 4u64, island_id)
+    wire.put_u64_le(mut dst, 12u64, topology_rev)
+    wire.put_u16_le(mut dst, 20u64, 2u16)
+    wire.put_u16_le(mut dst, 22u64, 1u16)
+
+    // Node 0: Furnator (Producer: stored = total fuel FE, secondary = internal FE buffer)
+    let n0 = 24u64
+    wire.put_u64_le(mut dst, n0 + 0u64, FURN_NODE_ID)
+    dst[n0 + 8u64] = NODE_KIND_PRODUCER
+    dst[n0 + 9u64] = NODE_FLAG_ENABLED
+    wire.put_u64_le(mut dst, n0 + 16u64, DOMAIN_ENERGY)
+    wire.put_u64_le(mut dst, n0 + 24u64, fuel_fe)
+    wire.put_u64_le(mut dst, n0 + 32u64, fuel_fe)
+    wire.put_u64_le(mut dst, n0 + 40u64, furn_charge)
+    wire.put_u64_le(mut dst, n0 + 48u64, furn_cap)
+    wire.put_u64_le(mut dst, n0 + 72u64, furn_output)
+
+    // Node 1: Energy Cell (Buffer: stored = cell FE, capacity = cell cap)
+    let n1 = 24u64 + 96u64
+    wire.put_u64_le(mut dst, n1 + 0u64, CELL_NODE_ID)
+    dst[n1 + 8u64] = NODE_KIND_BUFFER
+    dst[n1 + 9u64] = NODE_FLAG_ENABLED
+    wire.put_u64_le(mut dst, n1 + 16u64, DOMAIN_ENERGY)
+    wire.put_u64_le(mut dst, n1 + 24u64, cell_charge)
+    wire.put_u64_le(mut dst, n1 + 32u64, cell_cap)
+
+    // Edge 0: Furnator -> Cell limited by min(cable.rate, furn.rate, cell.rate)
+    let e0 = 24u64 + 2u64 * 96u64
+    wire.put_u64_le(mut dst, e0 + 0u64, FURN_NODE_ID)
+    wire.put_u64_le(mut dst, e0 + 8u64, CELL_NODE_ID)
+    wire.put_u64_le(mut dst, e0 + 16u64, DOMAIN_ENERGY)
+    wire.put_u64_le(mut dst, e0 + 24u64, edge_rate)
+    true
+}
+
+pub fn decode_upsert_ack(reply: [u8]) -> Option<u64> {
+    if reply.len() != UPSERT_RESP_BYTES { return .None }
+    if wire.get_u16_le(reply, 0u64) != 1u16 || wire.get_u16_le(reply, 2u64) != 0u16 { return .None }
+    if wire.get_u32_le(reply, 12u64) != 3u32 { return .None }
+    let anchor = wire.get_u64_le(reply, 4u64)
+    if anchor == 0 || anchor == NO_TICK { return .None }
+    .Some(anchor)
+}
+
+pub fn decode_settle_pair(reply: [u8], expected_tick_flags: u8) -> Option<SettledIslandPair> {
+    if reply.len() != SETTLE_RESP_MAX_BYTES { return .None }
+    if wire.get_u16_le(reply, 0u64) != 1u16 || wire.get_u16_le(reply, 2u64) != 0u16 { return .None }
+    if wire.get_u16_le(reply, 4u64) != 2u16 || wire.get_u32_le(reply, 36u64) != 0u32 { return .None }
+    if (reply[6u64] & SETTLE_RESP_FLAG_COMPLETED) == 0u8 { return .None }
+    if reply[7u64] != expected_tick_flags { return .None }
+
+    let seen_furn = false
+    let seen_cell = false
+    let after_fuel_fe = 0u64
+    let after_furn_charge = 0u64
+    let after_cell_charge = 0u64
+    for idx in 0u64..2u64 {
+        let off = 40u64 + idx * 40u64
+        let id = wire.get_u64_le(reply, off + 0u64)
+        let stored = wire.get_u64_le(reply, off + 8u64)
+        let secondary = wire.get_u64_le(reply, off + 16u64)
+        let energy = wire.get_u64_le(reply, off + 24u64)
+        let prog = wire.get_u32_le(reply, off + 32u64)
+        if energy != 0 || prog != 0 { return .None }
+        if id == FURN_NODE_ID {
+            if seen_furn { return .None }
+            seen_furn = true
+            after_fuel_fe = stored
+            after_furn_charge = secondary
+        } else if id == CELL_NODE_ID {
+            if seen_cell || secondary != 0 { return .None }
+            seen_cell = true
+            after_cell_charge = stored
+        } else {
+            return .None
+        }
+    }
+    if !seen_furn || !seen_cell { return .None }
+    .Some(SettledIslandPair {
+        settled_world_tick: wire.get_u64_le(reply, 8u64),
+        simulated_ticks: wire.get_u64_le(reply, 16u64),
+        settlement_seq: wire.get_u64_le(reply, 24u64),
+        after_fuel_fe,
+        after_furn_charge,
+        after_cell_charge,
+    })
+}
+
+priv fn call_island_remove(island_id: u64) needs { marrow.Core } {
+    let .Some(svc) = pulse_service() else { return }
+    let req = [0u8; 12]
+    wire.put_u16_le(mut req, 0u64, 1u16)
+    wire.put_u16_le(mut req, 2u64, 0u16)
+    wire.put_u64_le(mut req, 4u64, island_id)
+    let ack = [0u8; 4]
+    let _ = marrow.Core.service_call(svc, OP_ISLAND_REMOVE, req, mut ack)
+}
+
+priv fn Grid.find_island_pos(g: Grid, island_id: u64) -> Option<u64> {
+    for k in 0u64..g.islands.len() {
+        if g.islands[k].id == island_id { return .Some(k) }
+    }
+    .None
+}
+
+priv fn Grid.remove_island_local(mut g: Grid, idx: u64) -> ClosedIsland {
+    let last = g.islands.len() - 1
+    if idx != last { g.islands.swap(idx, last) }
+    let isl = try { g.islands.pop()? } catch {
+        std.NotFound { .. } => return ClosedIsland {
+            id: 0, topology_rev: 0, column: Column { dim: 0, cx: 0, cz: 0 },
+            furn: pos(0, 0, 0, 0), cell: pos(0, 0, 0, 0), wires: [],
+            anchor_local: 0, anchor_world_tick: 0, anchor_epoch: 0, anchor_instance: 0,
+            init_credit: 0, init_piece: 0, init_count: 0, fuel_price: 0,
+            init_fuel_fe: 0, init_furn_charge: 0, init_cell_charge: 0, before_total_fe: 0,
+        },
+    }
+    let _ = g.island_of.remove(isl.furn)
+    let _ = g.island_of.remove(isl.cell)
+    for k in 0u64..isl.wires.len() {
+        let _ = g.island_of.remove(isl.wires[k])
+    }
+    isl
+}
+
+pub fn Grid.discard_island(mut g: Grid, island_id: u64) needs { marrow.Core } {
+    let .Some(idx) = g.find_island_pos(island_id) else { return }
+    let isl = g.remove_island_local(idx)
+    call_island_remove(isl.id)
+}
+
+pub fn Grid.discard_all_islands(mut g: Grid) needs { marrow.Core } {
+    while !g.islands.is_empty() {
+        let idx = g.islands.len() - 1
+        let isl = g.remove_island_local(idx)
+        call_island_remove(isl.id)
+    }
+    g.island_of = Map.new<Pos, u64>()
+}
+
+priv fn Grid.try_build_island(
+    g: Grid,
+    c: Column,
+    furn_idx: u64,
+    claimed: Map<Pos, bool>,
+    self_slot: u32,
+) -> Option<(u64, u64, Vec<Pos>, u64)> needs { marrow.WorldRead } {
+    let furn = g.members[furn_idx]
+    if furn.s.kind != FURNATOR || !furn.loaded || furn.retire || furn.signal != 0
+        || furn.slots[0].id != 0 || furn.inputs[1].rest != 0 || has_screen(g, furn.p) {
+        return .None
+    }
+    if claimed.contains(furn.p) || g.island_of.contains(furn.p) || has_cached_peer(g, furn_idx) { return .None }
+    let rate_out = furn.s.output()
+    if rate_out == 0 || furn.credit % rate_out != 0 || furn.charge % rate_out != 0 { return .None }
+    let fuel_count = furn.slots[1].count
+    let fuel_price = furn.inputs[1].fuel
+    if fuel_count > 64 || fuel_price > 64424509410u64 { return .None }
+    if fuel_count > 0 && (fuel_price == 0 || fuel_price % rate_out != 0) { return .None }
+    if furn.credit == 0 && fuel_count == 0 { return .None }
+
+    // Find the single cable face on this Furnator; reject any exposed cross-chunk,
+    // external PortBus, direct-machine, or multi-jack connection.
+    let start_cable = NO_TICK
+    let furn_send_code = 3u8
+    for face in 0u8..6u8 {
+        if !furn.exposed(face) { continue }
+        let q = furn.p.neighbor(face)
+        if q.column() != c { return .None }
+        if g.index.lookup(q) is .Some(n) {
+            let other = g.members[n]
+            if !other.loaded || other.retire { return .None }
+            if !other.exposed(face ^ 1) { continue }
+            if other.s.kind != CABLE { return .None }
+            let code = side_code(furn.sides, face)
+            if code >= 2 || start_cable != NO_TICK { return .None }
+            start_cable = n
+            furn_send_code = code
+        } else if external_energy_peer(furn.p, face, self_slot) {
+            return .None
+        }
+    }
+    if start_cable == NO_TICK { return .None }
+
+    // BFS across same-tier Cables strictly inside column `c`.
+    let cable_tier = g.members[start_cable].s.tier
+    let wire_indices: Vec<u64> = [start_cable]
+    let wire_seen = Map.new<u64, bool>()
+    let _ = wire_seen.insert(start_cable, true)
+    let cell_idx = NO_TICK
+    let cell_recv_code = 3u8
+    let furn_jacks = 0u64
+    let cell_jacks = 0u64
+    let head = 0u64
+    while head < wire_indices.len() {
+        let wi = wire_indices[head]
+        head += 1
+        let w = g.members[wi]
+        if !w.loaded || w.retire || w.p.column() != c || claimed.contains(w.p)
+            || g.island_of.contains(w.p) || has_screen(g, w.p) || has_cached_peer(g, wi) {
+            return .None
+        }
+        for face in 0u8..6u8 {
+            if !w.exposed(face) { continue }
+            let q = w.p.neighbor(face)
+            if q.column() != c { return .None }
+            if g.index.lookup(q) is .Some(n) {
+                let other = g.members[n]
+                if !other.loaded || other.retire { return .None }
+                if !other.exposed(face ^ 1) { continue }
+                if other.s.kind == CABLE {
+                    if other.s.tier != cable_tier { continue }
+                    if !wire_seen.contains(n) {
+                        let _ = wire_seen.insert(n, true)
+                        wire_indices.push(n)
+                    }
+                } else if n == furn_idx {
+                    let code = side_code(other.sides, face ^ 1)
+                    if code >= 2 { return .None }
+                    furn_jacks += 1
+                } else if other.s.kind == CELL && !other.s.endless() {
+                    let code = side_code(other.sides, face ^ 1)
+                    if code != 0 && code != 2 { return .None }
+                    if cell_idx != NO_TICK && cell_idx != n { return .None }
+                    cell_idx = n
+                    cell_recv_code = code
+                    cell_jacks += 1
+                } else {
+                    // Reject Solar, Magmator, Thermo, Reactor, Rod, Hopper, Orb, Ender, etc.
+                    return .None
+                }
+            } else if external_energy_peer(w.p, face, self_slot) {
+                return .None
+            }
+        }
+    }
+    if cell_idx == NO_TICK || furn_jacks != 1 || cell_jacks != 1 { return .None }
+
+    let cell = g.members[cell_idx]
+    if !cell.loaded || cell.retire || cell.p.column() != c || cell.signal != 0
+        || cell.slots[0].id != 0 || cell.slots[1].id != 0 || has_screen(g, cell.p)
+        || claimed.contains(cell.p) || g.island_of.contains(cell.p) || has_cached_peer(g, cell_idx) {
+        return .None
+    }
+    if !accepted(furn.s, furn_send_code, cell.s, cell_recv_code) { return .None }
+    if cell.charge % rate_out != 0 || cell.s.capacity() % rate_out != 0 { return .None }
+    if furn.charge >= furn.s.capacity() && cell.charge >= cell.s.capacity() { return .None }
+
+    // Ensure Cell has zero other connected Powah neighbors, cross-chunk exposures, or PortBus peers.
+    let cell_wire_faces = 0u64
+    for face in 0u8..6u8 {
+        if !cell.exposed(face) { continue }
+        let q = cell.p.neighbor(face)
+        if q.column() != c { return .None }
+        if g.index.lookup(q) is .Some(n) {
+            let other = g.members[n]
+            if !other.loaded || other.retire { return .None }
+            if !other.exposed(face ^ 1) { continue }
+            if !wire_seen.contains(n) { return .None }
+            cell_wire_faces += 1
+        } else if external_energy_peer(cell.p, face, self_slot) {
+            return .None
+        }
+    }
+    if cell_wire_faces != 1 { return .None }
+
+    let cable_rate = g.members[start_cable].s.rate()
+    let edge_rate = std.num.min(cable_rate, std.num.min(furn.s.rate(), cell.s.rate()))
+    if edge_rate == 0 || edge_rate % rate_out != 0 { return .None }
+
+    let wire_positions = Vec.with_capacity<Pos>(wire_indices.len())
+    for k in 0u64..wire_indices.len() { wire_positions.push(g.members[wire_indices[k]].p) }
+    .Some((furn_idx, cell_idx, move wire_positions, edge_rate))
+}
+
+/// Inspects an unloading column `c` BEFORE members are detached and registers any
+/// strictly closed `Furnator -> Cable -> Energy Cell` islands with Pulse (`op7`).
+/// Returns the set of positions claimed by registered islands so `unload` skips
+/// single-block `g.park(i)` for them.
+pub fn Grid.park_islands(mut g: Grid, c: Column, positions: [Pos]) -> Map<Pos, bool>
+    needs { marrow.Core, marrow.WorldRead } {
+    let claimed = Map.new<Pos, bool>()
+    if !g.timeline.enabled || !g.timeline.probed || !g.timeline.islands
+        || g.timeline.last.instance == 0 || g.now >= NO_TICK - 100
+        || g.rebuild || g.scan_due <= g.now {
+        return claimed
+    }
+    let .Some(svc) = pulse_service() else { return claimed }
+    let self_slot = marrow.Core.self_mod_slot()
+    let origin = g.timeline.last.total - g.timeline.last.session
+
+    for j in 0u64..positions.len() {
+        let p = positions[j]
+        if claimed.contains(p) { continue }
+        let .Some(i) = g.index.lookup(p) else { continue }
+        if g.members[i].s.kind != FURNATOR { continue }
+        let .Some((furn_idx, cell_idx, wire_positions, edge_rate)) =
+            g.try_build_island(c, i, claimed, self_slot) else { continue }
+
+        let furn = g.members[furn_idx]
+        let cell = g.members[cell_idx]
+        let .Some(stack_fe) = checked_mul(furn.slots[1].count, furn.inputs[1].fuel) else { continue }
+        let .Some(init_fuel_fe) = checked_add(furn.credit, stack_fe) else { continue }
+        let .Some(fe_fc) = checked_add(init_fuel_fe, furn.charge) else { continue }
+        let .Some(before_total_fe) = checked_add(fe_fc, cell.charge) else { continue }
+
+        let island_id = g.next_island_id
+        g.next_island_id += 1
+        let topology_rev = 1u64
+
+        let req = [0u8; 264]
+        if !encode_furnator_cell_upsert(
+            island_id,
+            topology_rev,
+            init_fuel_fe,
+            furn.charge,
+            furn.s.capacity(),
+            furn.s.output(),
+            cell.charge,
+            cell.s.capacity(),
+            edge_rate,
+            mut req,
+        ) {
+            continue
+        }
+        let resp = [0u8; 16]
+        if marrow.Core.service_call(svc, OP_ISLAND_UPSERT, req, mut resp) != UPSERT_RESP_BYTES.to_i64() {
+            call_island_remove(island_id)
+            continue
+        }
+        let .Some(anchor_world_tick) = decode_upsert_ack(resp) else {
+            call_island_remove(island_id)
+            continue
+        }
+        let expected_world = origin + g.now
+        if anchor_world_tick != expected_world && anchor_world_tick != expected_world + 1 {
+            call_island_remove(island_id)
+            continue
+        }
+        let anchor_local = anchor_world_tick - origin
+
+        if g.sleepers.len() == 0 && g.islands.is_empty() {
+            g.timeline.due = g.now + 40
+        }
+        let _ = claimed.insert(furn.p, true)
+        let _ = claimed.insert(cell.p, true)
+        let _ = g.island_of.insert(furn.p, island_id)
+        let _ = g.island_of.insert(cell.p, island_id)
+        for k in 0u64..wire_positions.len() {
+            let wp = wire_positions[k]
+            let _ = claimed.insert(wp, true)
+            let _ = g.island_of.insert(wp, island_id)
+        }
+        g.islands.push(ClosedIsland {
+            id: island_id,
+            topology_rev,
+            column: c,
+            furn: furn.p,
+            cell: cell.p,
+            wires: move wire_positions,
+            anchor_local,
+            anchor_world_tick,
+            anchor_epoch: g.timeline.last.epoch,
+            anchor_instance: g.timeline.last.instance,
+            init_credit: furn.credit,
+            init_piece: furn.piece,
+            init_count: furn.slots[1].count,
+            fuel_price: furn.inputs[1].fuel,
+            init_fuel_fe,
+            init_furn_charge: furn.charge,
+            init_cell_charge: cell.charge,
+            before_total_fe,
+        })
+    }
+    claimed
+}
+
+priv fn Grid.island_blocks_intact(mut g: Grid, isl: ClosedIsland) -> bool needs { marrow.WorldRead } {
+    let .Some(fi) = g.index.lookup(isl.furn) else { return false }
+    let .Some(ci) = g.index.lookup(isl.cell) else { return false }
+    let .Some(fs) = isl.furn.state() else { return false }
+    let .Some(cs) = isl.cell.state() else { return false }
+    if g.material(fs) != .Some(g.members[fi].block) || g.material(cs) != .Some(g.members[ci].block) {
+        return false
+    }
+    for k in 0u64..isl.wires.len() {
+        let wp = isl.wires[k]
+        let .Some(wi) = g.index.lookup(wp) else { return false }
+        if g.members[wi].loaded || g.members[wi].retire { return false }
+        let .Some(ws) = wp.state() else { return false }
+        if g.material(ws) != .Some(g.members[wi].block) { return false }
+    }
+    true
+}
+
+priv fn apply_spent_fuel(mut u: Unit, isl: ClosedIsland, after_fuel_fe: u64) -> bool {
+    if after_fuel_fe > isl.init_fuel_fe { return false }
+    let spent = isl.init_fuel_fe - after_fuel_fe
+    if spent == 0 { return true }
+    if spent < isl.init_credit {
+        u.credit = isl.init_credit - spent
+        u.piece = isl.init_piece
+        return true
+    }
+    if spent == isl.init_credit {
+        u.credit = 0
+        u.piece = 0
+        return true
+    }
+    let rem = spent - isl.init_credit
+    if isl.fuel_price == 0 { return false }
+    let full = rem / isl.fuel_price
+    let part = rem % isl.fuel_price
+    let items_used = if part == 0 { full } else { full + 1 }
+    if items_used > isl.init_count || items_used > u.slots[1].count { return false }
+    u.withdraw(1, items_used)
+    if part == 0 {
+        u.credit = 0
+        u.piece = 0
+    } else {
+        u.credit = isl.fuel_price - part
+        u.piece = isl.fuel_price
+    }
+    true
+}
+
+/// Settles one tracked closed island via Pulse `OP_ISLAND_SETTLE` (`op8`).
+/// If `returning` is true (chunk reload), removes the island afterward; if false
+/// (periodic/checkpoint settle), updates snapshots in place while remaining unloaded.
+/// Any protocol, clock, integrity, or FE-conservation violation discards the island
+/// cleanly without mutating machine state.
+pub fn Grid.settle_island(mut g: Grid, island_id: u64, returning: bool)
+    needs { marrow.Core, marrow.WorldRead } {
+    let .Some(idx) = g.find_island_pos(island_id) else { return }
+    let isl = g.remove_island_local(idx)
+    if !g.timeline.enabled || !g.timeline.islands
+        || g.timeline.last.instance != isl.anchor_instance
+        || g.timeline.last.epoch != isl.anchor_epoch
+        || g.now >= NO_TICK || isl.anchor_local > g.now
+        || g.timeline.last.session < g.now {
+        call_island_remove(isl.id)
+        return
+    }
+    let .Some(fi) = g.index.lookup(isl.furn) else { call_island_remove(isl.id); return }
+    let .Some(ci) = g.index.lookup(isl.cell) else { call_island_remove(isl.id); return }
+    if g.members[fi].loaded || g.members[fi].retire || g.members[ci].loaded || g.members[ci].retire {
+        call_island_remove(isl.id)
+        return
+    }
+    // Verify nobody mutated either member while unloaded.
+    if g.members[fi].charge != isl.init_furn_charge
+        || g.members[fi].credit != isl.init_credit
+        || g.members[fi].slots[1].count != isl.init_count
+        || g.members[ci].charge != isl.init_cell_charge {
+        call_island_remove(isl.id)
+        return
+    }
+    // Unconditionally verify all wire members remain unloaded and unretired on every settle path.
+    for k in 0u64..isl.wires.len() {
+        let .Some(wi) = g.index.lookup(isl.wires[k]) else { call_island_remove(isl.id); return }
+        if g.members[wi].loaded || g.members[wi].retire {
+            call_island_remove(isl.id)
+            return
+        }
+    }
+    if returning && !g.island_blocks_intact(isl) {
+        call_island_remove(isl.id)
+        return
+    }
+
+    // For non-returning periodic/checkpoint settles, skip when Pulse's session tick is 1 tick
+    // ahead of `g.now` (pre-tick hook phase) so Pulse never clamps/discards the in-flight tick.
+    let want_ticks = if g.now > isl.anchor_local { g.now - isl.anchor_local } else { 0u64 }
+    if want_ticks == 0 || (!returning && g.timeline.last.session != g.now) {
+        if returning {
+            call_island_remove(isl.id)
+        } else {
+            let _ = g.island_of.insert(isl.furn, isl.id)
+            let _ = g.island_of.insert(isl.cell, isl.id)
+            for k in 0u64..isl.wires.len() { let _ = g.island_of.insert(isl.wires[k], isl.id) }
+            g.islands.push(move isl)
+        }
+        return
+    }
+
+    let .Some(ts) = marrow.WorldRead.server_tick_state() else { call_island_remove(isl.id); return }
+    let expected_tick_flags = if ts.sprinting { 2u8 } else { 0u8 }
+    if ts.frozen && !ts.stepping && !ts.runs_normally { expected_tick_flags |= 1u8 }
+
+    let .Some(svc) = pulse_service() else { call_island_remove(isl.id); return }
+    let req = [0u8; 32]
+    wire.put_u16_le(mut req, 0u64, 1u16)
+    // Pass flags = 0: `world_sim_tick` already stops during `/tick freeze`, so frozen ticks
+    // produce delta == 0 while chunks reloaded during freeze still settle earlier running ticks.
+    wire.put_u16_le(mut req, 2u64, 0u16)
+    wire.put_u64_le(mut req, 4u64, isl.id)
+    wire.put_u64_le(mut req, 12u64, want_ticks)
+    wire.put_u32_le(mut req, 20u64, MAX_ISLAND_SETTLE_EVENTS)
+    wire.put_u64_le(mut req, 24u64, isl.topology_rev)
+
+    let resp = [0u8; 120]
+    let rc = marrow.Core.service_call(svc, OP_ISLAND_SETTLE, req, mut resp)
+    if rc != SETTLE_RESP_MAX_BYTES.to_i64() {
+        call_island_remove(isl.id)
+        return
+    }
+    let .Some(pair) = decode_settle_pair(resp, expected_tick_flags) else {
+        call_island_remove(isl.id)
+        return
+    }
+
+    // Strict bounds, clock monotonicity, and exact single-FE conservation check.
+    if pair.simulated_ticks > want_ticks
+        || pair.settled_world_tick < isl.anchor_world_tick
+        || pair.settled_world_tick > g.timeline.last.total
+        || pair.settlement_seq < g.timeline.last.sequence
+        || pair.after_fuel_fe > isl.init_fuel_fe
+        || pair.after_furn_charge > g.members[fi].s.capacity()
+        || pair.after_cell_charge > g.members[ci].s.capacity()
+        || pair.after_cell_charge < isl.init_cell_charge {
+        call_island_remove(isl.id)
+        return
+    }
+    let .Some(after_fc) = checked_add(pair.after_fuel_fe, pair.after_furn_charge) else {
+        call_island_remove(isl.id)
+        return
+    }
+    let .Some(after_total) = checked_add(after_fc, pair.after_cell_charge) else {
+        call_island_remove(isl.id)
+        return
+    }
+    if after_total != isl.before_total_fe {
+        call_island_remove(isl.id)
+        return
+    }
+
+    // Apply exact settled state atomically.
+    let changed = pair.after_fuel_fe != isl.init_fuel_fe
+        || pair.after_furn_charge != isl.init_furn_charge
+        || pair.after_cell_charge != isl.init_cell_charge
+    if changed {
+        if !apply_spent_fuel(mut g.members[fi], isl, pair.after_fuel_fe) {
+            call_island_remove(isl.id)
+            return
+        }
+        g.members[fi].charge = pair.after_furn_charge
+        g.members[fi].changed()
+        g.members[ci].charge = pair.after_cell_charge
+        g.members[ci].changed()
+        g.dirty = true
+        if !g.timeline.island_noted {
+            marrow.Core.log(.Info, "Powah settled unloaded island")
+            g.timeline.island_noted = true
+        }
+    }
+    g.timeline.last.sequence = pair.settlement_seq
+
+    if returning {
+        call_island_remove(isl.id)
+    } else {
+        let updated = ClosedIsland {
+            id: isl.id,
+            topology_rev: isl.topology_rev,
+            column: isl.column,
+            furn: isl.furn,
+            cell: isl.cell,
+            wires: move isl.wires,
+            anchor_local: isl.anchor_local + pair.simulated_ticks,
+            anchor_world_tick: pair.settled_world_tick,
+            anchor_epoch: isl.anchor_epoch,
+            anchor_instance: isl.anchor_instance,
+            init_credit: g.members[fi].credit,
+            init_piece: g.members[fi].piece,
+            init_count: g.members[fi].slots[1].count,
+            fuel_price: isl.fuel_price,
+            init_fuel_fe: pair.after_fuel_fe,
+            init_furn_charge: pair.after_furn_charge,
+            init_cell_charge: pair.after_cell_charge,
+            before_total_fe: isl.before_total_fe,
+        }
+        let _ = g.island_of.insert(updated.furn, updated.id)
+        let _ = g.island_of.insert(updated.cell, updated.id)
+        for k in 0u64..updated.wires.len() {
+            let _ = g.island_of.insert(updated.wires[k], updated.id)
+        }
+        g.islands.push(move updated)
+    }
+}
+
+pub fn Grid.settle_islands(mut g: Grid, returning: bool) needs { marrow.Core, marrow.WorldRead } {
+    if g.islands.is_empty() { return }
+    let elapsed = for k in 0u64..g.islands.len() {
+        if g.islands[k].anchor_local < g.now { break true }
+    } else { false }
+    if !elapsed && !returning { return }
+    if !g.confirm_clock() { return }
+    let ids = Vec.with_capacity<u64>(g.islands.len())
+    for k in 0u64..g.islands.len() { ids.push(g.islands[k].id) }
+    for k in 0u64..ids.len() {
+        g.settle_island(ids[k], returning)
+    }
+}

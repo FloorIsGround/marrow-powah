@@ -1,0 +1,294 @@
+namespace powah
+
+priv fn island_clock_frames(
+    mut ping: [u8],
+    mut clock: [u8],
+    features: u16,
+    instance: u32,
+    epoch: u64,
+    session: u64,
+    total: u64,
+    seq: u64,
+) {
+    for i in 0u64..ping.len() { ping[i] = 0u8 }
+    for i in 0u64..clock.len() { clock[i] = 0u8 }
+    wire.put_u16_le(mut ping, 0u64, 1u16)
+    wire.put_u16_le(mut ping, 10u64, features)
+    wire.put_u32_le(mut ping, 12u64, instance)
+    wire.put_u64_le(mut ping, 16u64, session)
+
+    wire.put_u16_le(mut clock, 0u64, 1u16)
+    clock[5u64] = 3u8
+    wire.put_u64_le(mut clock, 8u64, epoch)
+    wire.put_u64_le(mut clock, 16u64, total)
+    wire.put_u64_le(mut clock, 24u64, seq)
+}
+
+priv fn make_upsert_ack(anchor: u64, applied: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(16u64)
+    for _ in 0u64..16u64 { out.push(0u8) }
+    wire.put_u16_le(mut out.view_of_mut(), 0u64, 1u16)
+    wire.put_u16_le(mut out.view_of_mut(), 2u64, 0u16)
+    wire.put_u64_le(mut out.view_of_mut(), 4u64, anchor)
+    wire.put_u32_le(mut out.view_of_mut(), 12u64, applied)
+    out
+}
+
+priv fn make_settle_reply(
+    status: u16,
+    flags: u8,
+    settled_tick: u64,
+    sim_ticks: u64,
+    seq: u64,
+    fuel_fe: u64,
+    furn_fe: u64,
+    cell_fe: u64,
+) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(120u64)
+    for _ in 0u64..120u64 { out.push(0u8) }
+    wire.put_u16_le(mut out.view_of_mut(), 0u64, 1u16)
+    wire.put_u16_le(mut out.view_of_mut(), 2u64, status)
+    wire.put_u16_le(mut out.view_of_mut(), 4u64, 2u16)
+    out[6u64] = flags
+    wire.put_u64_le(mut out.view_of_mut(), 8u64, settled_tick)
+    wire.put_u64_le(mut out.view_of_mut(), 16u64, sim_ticks)
+    wire.put_u64_le(mut out.view_of_mut(), 24u64, seq)
+    wire.put_u32_le(mut out.view_of_mut(), 32u64, 3u32)
+
+    wire.put_u64_le(mut out.view_of_mut(), 40u64, 1u64)
+    wire.put_u64_le(mut out.view_of_mut(), 48u64, fuel_fe)
+    wire.put_u64_le(mut out.view_of_mut(), 56u64, furn_fe)
+
+    wire.put_u64_le(mut out.view_of_mut(), 80u64, 2u64)
+    wire.put_u64_le(mut out.view_of_mut(), 88u64, cell_fe)
+    out
+}
+
+priv fn register_pulse_clock(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, features: u16, instance: u32, epoch: u64, session: u64, total: u64, seq: u64) {
+    let svc = marrow.service_hash("pulse.sim.v1")
+    let ping = [0u8; 24]
+    let clock = [0u8; 32]
+    island_clock_frames(mut ping, mut clock, features, instance, epoch, session, total, seq)
+    marrow.sim_register_service_reply(s, svc, 1u16, ping)
+    marrow.sim_register_service_reply(s, svc, 6u16, clock)
+}
+
+priv fn setup_closed_line(mut g: Grid, tier: u8, coal_count: u64) -> (u64, u64, u64) {
+    // Strictly inside chunk (0, 0) with all 6 neighbors inside chunk (0, 0).
+    let f = add_test(mut g, FURNATOR, tier, 4, 64, 4, 0)
+    let w = add_test(mut g, CABLE, tier, 5, 64, 4, 0)
+    let c = add_test(mut g, CELL, tier, 6, 64, 4, 0)
+    let coal = prim.id_hash_full("minecraft:coal")
+    let rule = Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 }
+    g.members[f].put(1, item(coal, coal_count), rule)
+    g.topology()
+    g.scan_due = g.now + 20
+    (f, w, c)
+}
+
+test "island wire codec validates version, status, completion, node IDs and reserved bytes" {
+    let buf = [0u8; 264]
+    assert encode_furnator_cell_upsert(7, 1, 192000, 0, 20000, 20, 0, 1000000, 80, mut buf)
+    assert wire.get_u16_le(buf, 0) == 1 && wire.get_u16_le(buf, 2) == 1
+    assert wire.get_u64_le(buf, 4) == 7 && wire.get_u16_le(buf, 20) == 2 && wire.get_u16_le(buf, 22) == 1
+    assert wire.get_u64_le(buf, 24 + 24) == 192000 && wire.get_u64_le(buf, 24 + 72) == 20
+    assert wire.get_u64_le(buf, 24 + 96 + 32) == 1000000
+    assert wire.get_u64_le(buf, 24 + 192 + 24) == 80
+
+    let ack = make_upsert_ack(1000, 3)
+    assert decode_upsert_ack(ack) == .Some(1000)
+    let bad_ack = make_upsert_ack(1000, 2)
+    assert decode_upsert_ack(bad_ack) is .None
+
+    let ok = make_settle_reply(0, 1, 1500, 500, 9, 182000, 0, 10000)
+    let .Some(p) = decode_settle_pair(ok, 0) else { assert false; return }
+    assert p.settled_world_tick == 1500 && p.simulated_ticks == 500 && p.settlement_seq == 9
+    assert p.after_fuel_fe == 182000 && p.after_furn_charge == 0 && p.after_cell_charge == 10000
+
+    // Incomplete, bad status, mismatched tick_flags, reserved bytes, or non-zero secondary on Cell must be rejected.
+    assert decode_settle_pair(make_settle_reply(0, 0, 1500, 500, 9, 182000, 0, 10000), 0) is .None
+    assert decode_settle_pair(make_settle_reply(6, 1, 1500, 500, 9, 182000, 0, 10000), 0) is .None
+    assert decode_settle_pair(ok, 1) is .None
+    let corrupt = make_settle_reply(0, 1, 1500, 500, 9, 182000, 0, 10000)
+    corrupt[36] = 1
+    assert decode_settle_pair(corrupt, 0) is .None
+}
+
+test "closed Furnator -> Cable -> Cell registers on unload, skips single-block sleeper, and enforces conservation" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 10
+        let (f, w, c) = setup_closed_line(mut g, 0, 4)
+        register_pulse_clock(s, 0x003F, 42, 77, 10, 1010, 1)
+        assert g.confirm_clock() && g.timeline.islands
+
+        marrow.sim_register_service_reply(s, svc, 7u16, make_upsert_ack(1010, 3))
+        marrow.sim_register_service_reply(s, svc, 9u16, [1u8, 0u8, 0u8, 0u8])
+        let col = Column { dim: 0, cx: 0, cz: 0 }
+        g.unload(col)
+        assert g.islands.len() == 1 && g.sleepers.len() == 0
+        assert g.island_of.contains(g.members[f].p)
+        assert g.island_of.contains(g.members[w].p)
+        assert g.island_of.contains(g.members[c].p)
+
+        // Advance 2500 ticks -> 50,000 FE moved into Cell, 2 coal consumed (1 full + 2000 FE of 2nd).
+        g.now = 2510
+        register_pulse_clock(s, 0x003F, 42, 77, 2510, 3510, 2)
+        // First test conservation violation (extra +1 FE invented) -> must discard cleanly with 0 change!
+        let bad_fe = make_settle_reply(0, 1, 3510, 2500, 3, 142000, 0, 50001)
+        marrow.sim_register_service_reply(s, svc, 8u16, bad_fe)
+        g.settle_islands(false)
+        assert g.islands.is_empty() && g.island_of.len() == 0
+        assert g.members[f].charge == 0 && g.members[c].charge == 0 && g.members[f].slots[1].count == 4
+
+        // Re-park and settle with strictly conserving exact reply -> applies atomically.
+        g.members[f].loaded = true
+        g.members[w].loaded = true
+        g.members[c].loaded = true
+        g.topology()
+        g.scan_due = g.now + 20
+        marrow.sim_register_service_reply(s, svc, 7u16, make_upsert_ack(3510, 3))
+        g.unload(col)
+        assert g.islands.len() == 1
+        g.now = 5010
+        register_pulse_clock(s, 0x003F, 42, 77, 5010, 6010, 3)
+        let exact = make_settle_reply(0, 1, 6010, 2500, 4, 142000, 0, 50000)
+        marrow.sim_register_service_reply(s, svc, 8u16, exact)
+        g.settle_islands(false)
+        assert g.islands.len() == 1
+        assert g.members[f].charge == 0 && g.members[c].charge == 50000
+        assert g.members[f].slots[1].count == 2 && g.members[f].credit == 46000 && g.members[f].piece == 48000
+    }
+}
+
+test "open ports, chunk-border exposure, solar/non-closed topology and v1-only host reject islands safely" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        // Case 1: v1-only host without FEAT_DECLARATIVE_ISLANDS (0x001F) falls back to single-block sleeper.
+        let g1 = grid()
+        g1.ready = true
+        g1.now = 5
+        let (f1, _, _) = setup_closed_line(mut g1, 0, 2)
+        register_pulse_clock(s, 0x001F, 11, 50, 5, 1005, 1)
+        assert g1.confirm_clock() && !g1.timeline.islands
+        g1.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g1.islands.is_empty() && g1.sleepers.contains(g1.members[f1].p)
+
+        // Case 2: Solar panel attached to the Cable rejects the whole island.
+        let g2 = grid()
+        g2.ready = true
+        g2.now = 5
+        let _ = setup_closed_line(mut g2, 0, 2)
+        let _ = add_test(mut g2, SOLAR, 0, 5, 65, 4, 0)
+        g2.topology()
+        g2.scan_due = g2.now + 20
+        register_pulse_clock(s, 0x003F, 11, 50, 5, 1005, 1)
+        assert g2.confirm_clock() && g2.timeline.islands
+        marrow.sim_register_service_reply(s, svc, 7u16, make_upsert_ack(1005, 3))
+        g2.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g2.islands.is_empty()
+
+        // Case 3: Chunk-border exposed face (x = 15 has east neighbor x = 16 in another chunk) rejects island.
+        let g3 = grid()
+        g3.ready = true
+        g3.now = 5
+        let f3 = add_test(mut g3, FURNATOR, 0, 13, 64, 4, 0)
+        let _ = add_test(mut g3, CABLE, 0, 14, 64, 4, 0)
+        let _ = add_test(mut g3, CELL, 0, 15, 64, 4, 0)
+        g3.members[f3].put(1, item(prim.id_hash_full("minecraft:coal"), 2), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g3.topology()
+        g3.scan_due = g3.now + 20
+        register_pulse_clock(s, 0x003F, 11, 50, 5, 1005, 1)
+        assert g3.confirm_clock()
+        g3.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g3.islands.is_empty()
+
+        // Case 4: External PortBus neighbor on Cable rejects island.
+        let g4 = grid()
+        g4.ready = true
+        g4.now = 5
+        let _ = setup_closed_line(mut g4, 0, 2)
+        let key = marrow.port_endpoint_key(0, 5, 65, 4, prim.FACE_NONE, marrow.PORT_DOMAIN_ENERGY)
+        let _ = marrow.sim_port_register_full(s, key, 99u16, marrow.PORT_ACCESS_INSERT,
+            marrow.PORT_ENERGY_RESOURCE_HASH, 0u32, 0i64, 100000i64, 0u32)
+        register_pulse_clock(s, 0x003F, 11, 50, 5, 1005, 1)
+        assert g4.confirm_clock()
+        g4.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g4.islands.is_empty()
+
+        // Case 5: Non-divisible mixed-tier Cable (Starter Cable 500 with Basic Furnator output 80 -> 500%80!=0) rejects.
+        // Note: Basic Furnator rate is 320, Starter Cable is 500 -> edge_rate = min(500, 320, 4000) = 320 (divisible!).
+        // Use Starter Cable (500) with Blazing Furnator (output 800, rate 3200) -> edge_rate = 500, 500%800 != 0!
+        let g5 = grid()
+        g5.ready = true
+        g5.now = 5
+        let f5 = add_test(mut g5, FURNATOR, 3, 4, 64, 4, 0)
+        let _ = add_test(mut g5, CABLE, 0, 5, 64, 4, 0)
+        let _ = add_test(mut g5, CELL, 3, 6, 64, 4, 0)
+        g5.members[f5].put(1, item(prim.id_hash_full("minecraft:coal"), 2), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g5.topology()
+        g5.scan_due = g5.now + 20
+        register_pulse_clock(s, 0x003F, 11, 50, 5, 1005, 1)
+        assert g5.confirm_clock()
+        g5.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g5.islands.is_empty()
+    }
+}
+
+test "epoch mismatch or clock continuity loss discards tracked islands with zero FE change" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 10
+        let (f, _, c) = setup_closed_line(mut g, 0, 4)
+        register_pulse_clock(s, 0x003F, 42, 77, 10, 1010, 1)
+        assert g.confirm_clock()
+        marrow.sim_register_service_reply(s, svc, 7u16, make_upsert_ack(1010, 3))
+        marrow.sim_register_service_reply(s, svc, 9u16, [1u8, 0u8, 0u8, 0u8])
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.islands.len() == 1
+
+        // Provider epoch changes -> confirm_clock fails and discards island cleanly.
+        g.now = 500
+        register_pulse_clock(s, 0x003F, 42, 78, 500, 1500, 2)
+        g.settle_islands(false)
+        assert !g.timeline.enabled && g.islands.is_empty() && g.island_of.len() == 0
+        assert g.members[f].charge == 0 && g.members[c].charge == 0 && g.members[f].slots[1].count == 4
+    }
+}
+
+test "retired wire rejects periodic settle with zero FE change" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 10
+        let (f, w, c) = setup_closed_line(mut g, 0, 4)
+        register_pulse_clock(s, 0x003F, 42, 77, 10, 1010, 1)
+        assert g.confirm_clock()
+        marrow.sim_register_service_reply(s, svc, 7u16, make_upsert_ack(1010, 3))
+        marrow.sim_register_service_reply(s, svc, 9u16, [1u8, 0u8, 0u8, 0u8])
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.islands.len() == 1
+
+        // Wire marked retired while unloaded -> periodic settle must discard with 0 FE applied.
+        g.members[w].retire = true
+        g.now = 110
+        register_pulse_clock(s, 0x003F, 42, 77, 110, 1110, 2)
+        marrow.sim_register_service_reply(s, svc, 8u16, make_settle_reply(0, 1, 1110, 100, 3, 190000, 0, 2000))
+        g.settle_islands(false)
+        assert g.islands.is_empty() && g.island_of.len() == 0
+        assert g.members[f].charge == 0 && g.members[c].charge == 0 && g.members[f].slots[1].count == 4
+    }
+}

@@ -18,12 +18,14 @@ pub struct Timeline {
     pub enabled: bool
     pub probed: bool
     pub noted: bool
+    pub islands: bool
+    pub island_noted: bool
     pub last: Reading
     pub due: u64
 }
 
 pub fn timeline() -> Timeline {
-    Timeline { enabled: true, probed: false, noted: false, due: 0,
+    Timeline { enabled: true, probed: false, noted: false, islands: false, island_noted: false, due: 0,
         last: Reading { instance: 0, epoch: 0, total: 0, session: 0, sequence: 0 } }
 }
 
@@ -65,7 +67,7 @@ pub fn Timeline.observe(mut t: Timeline, value: Option<Reading>, local: u64, run
 priv const CLOCK_SERVICE: str = "pulse.sim.v1"
 priv const LEGACY_CLOCK_SERVICE: str = "blood_marrow.sim_sched_host.v1"
 
-priv fn resolve_clock_service() -> Option<u64> needs { marrow.Core } {
+pub fn pulse_service() -> Option<u64> needs { marrow.Core } {
     let pulse = marrow.service_hash(CLOCK_SERVICE)
     if marrow.Core.service_exists(pulse) { return .Some(pulse) }
     let legacy = marrow.service_hash(LEGACY_CLOCK_SERVICE)
@@ -73,29 +75,37 @@ priv fn resolve_clock_service() -> Option<u64> needs { marrow.Core } {
     .None
 }
 
-priv fn provider(ts: marrow.ServerTickState) -> Option<Reading> needs { marrow.Core } {
-    let .Some(service) = resolve_clock_service() else { return .None }
+priv fn provider(ts: marrow.ServerTickState) -> Option<(Reading, bool)> needs { marrow.Core } {
+    let .Some(service) = pulse_service() else { return .None }
     let request = [1u8, 0u8, 0u8, 0u8]
     let status = [0u8; 24]
     let clock = [0u8; 32]
     if marrow.Core.service_call(service, 1, request, mut status) != 24
         || marrow.Core.service_call(service, 6, request, mut clock) != 32 { return .None }
-    read_clock(status, clock, ts)
+    let .Some(point) = read_clock(status, clock, ts) else { return .None }
+    .Some((point, (wire.get_u16_le(status, 10) & 0x0020) != 0))
 }
 
 pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.WorldRead } {
     if !g.timeline.enabled { return false }
     let first = !g.timeline.probed
     if marrow.WorldRead.server_tick_state() is .Some(ts) {
-        if g.timeline.observe(provider(ts), g.now, ts.runs_normally) {
-            if first { marrow.Core.log(.Info, "Powah unloaded=world-clock") }
-            return true
+        if provider(ts) is .Some((point, has_islands)) {
+            if g.timeline.observe(.Some(point), g.now, ts.runs_normally) {
+                g.timeline.islands = has_islands
+                if first { marrow.Core.log(.Info, "Powah unloaded=world-clock") }
+                return true
+            }
+        } else {
+            let _ = g.timeline.observe(.None, g.now, ts.runs_normally)
         }
     }
     g.timeline.enabled = false
+    g.timeline.islands = false
     if first { marrow.Core.log(.Info, "Powah unloaded=paused") }
     else { marrow.Core.log(.Warn, "Powah clock continuity lost, unloaded fuel paused") }
     g.sleepers = Map.new<Pos, u64>()
+    g.discard_all_islands()
     false
 }
 

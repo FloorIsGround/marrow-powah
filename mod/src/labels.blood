@@ -1,0 +1,74 @@
+namespace powah
+
+pub fn machine_name(kind: u8) -> str {
+    match kind {
+        FURNATOR => "Furnator", MAGMATOR => "Magmator", THERMO => "Thermo Generator", SOLAR => "Solar Panel",
+        CELL => "Energy Cell", CABLE => "Energy Cable", ROD => "Energizing Rod", DISCHARGER => "Energy Discharger",
+        HOPPER => "Energy Hopper", ORB => "Energizing Orb", _ => "Powah!",
+    }
+}
+
+pub fn tint(tier: u8) -> u32 {
+    match tier {
+        0 => 0x999999FF, 1 => 0x638790FF, 2 => 0xA38D60FF, 3 => 0xF07C11FF,
+        4 => 0x00E6FFFF, 5 => 0x009C00FF, 6 => 0x7E0004FF, _ => 0xFFFFFFFF,
+    }
+}
+
+pub fn exact(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let low = n % 1000
+    let left = exact(n / 1000)
+    if low < 10 { return "${left},00$low" }
+    if low < 100 { return "${left},0$low" }
+    "${left},$low"
+}
+
+pub fn compact(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let mult = if n < 1000000 { 1000u64 } else if n < 1000000000 { 1000000u64 } else { 1000000000u64 }
+    let letter = if mult == 1000 { "K" } else if mult == 1000000 { "M" } else { "G" }
+    let digit = (n % mult) * 10 / mult
+    if digit == 0 { return "${n / mult}$letter" }
+    "${n / mult}.${digit}$letter"
+}
+
+pub fn power_text(fe: u64, cap: u64) -> str { "${exact(fe)} / ${exact(cap)} FE" }
+
+pub fn status(d: Display) -> str {
+    if !d.active { return "Paused" }
+    if d.s.kind == FURNATOR && d.credit == 0 && (d.slots[1].id == 0 || d.slots[1].id == prim.id_hash_full("minecraft:bucket")) {
+        return "No fuel"
+    }
+    if d.s.kind == MAGMATOR && d.credit == 0 && d.fluid == 0 { return "No lava" }
+    if d.s.kind == THERMO {
+        if d.factor == 0 { return "No heat source" }
+        if d.fluid == 0 { return "No coolant" }
+    }
+    if d.s.kind == SOLAR && d.factor == 0 { return "No sunlight" }
+    if d.charge == d.s.capacity() { return "Buffer full" }
+    if d.output != 0 { return "Generating" }
+    "Idle"
+}
+
+pub fn setting_text(s: Spec, mode: u8) -> str {
+    if mode == 3 { return "Off" }
+    if s.kind == CABLE { return "On" }
+    if mode == 1 { return "Out" }
+    if mode == 2 || !s.can_send() { return "In" }
+    "Both"
+}
+
+pub fn side_title(side: u8) -> str {
+    match side { 0 => "Down", 1 => "Up", 2 => "North", 3 => "South", 4 => "West", 5 => "East", _ => "" }
+}
+
+pub fn mode_name(mode: u8) -> str {
+    match mode { 1 => "High", 2 => "Low", _ => "Ignore" }
+}
+
+pub fn slot_hint(s: Spec, i: u64) -> str {
+    if s.kind == FURNATOR && i == 1 { return "Furnace fuel" }
+    if s.kind == DISCHARGER { return "Discharge slot" }
+    "Charge slot"
+}

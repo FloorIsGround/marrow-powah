@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PAP",
+    "AGA",
+    "PAP"
+  ],
+  "key": {
+    "A": "minecraft:lapis_lazuli",
+    "G": "#powah:glass_pane",
+    "P": "powah:dielectric_paste"
+  },
+  "result": {
+    "id": "powah:photoelectric_pane",
+    "count": 1
+  }
+}

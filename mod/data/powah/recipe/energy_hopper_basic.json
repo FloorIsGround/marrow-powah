@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PPP",
+    "CDC",
+    "PUP"
+  ],
+  "key": {
+    "C": "powah:capacitor_basic",
+    "D": "powah:dielectric_casing",
+    "P": "powah:dielectric_paste",
+    "U": "powah:energy_hopper_starter"
+  },
+  "result": {
+    "id": "powah:energy_hopper_basic",
+    "count": 1
+  }
+}

@@ -1,0 +1,199 @@
+namespace powah
+
+// Runtime position indexes and simulation eligibility are intentionally
+// separate from the inventory and energy that belong to a physical block.
+pub struct Unit {
+    pub p: Pos
+    pub s: Spec
+    pub block: u64
+    pub mount: u8
+    pub sides: u16
+    pub signal: u8
+    pub active: bool
+    pub charge: u64
+    pub credit: u64
+    pub piece: u64
+    pub fluid: u64
+    pub phase: u8
+    pub output: u64
+    pub factor: u64
+    pub slots: Vec<Stack>
+    pub returns: Stack
+    pub visual: u8
+    pub published: u64
+    pub bound: [Binding; 7]
+    pub sync_slots: bool
+    pub inputs: [Input; 7]
+    pub accepted: [u64; 7]
+    pub sent: [u64; 7]
+    pub stamp: u64
+    pub revision: u64
+    pub loaded: bool
+    pub registered: bool
+    pub running: bool
+    pub retire: bool
+    pub shell_pending: bool
+    pub placed: bool
+    pub last: u64
+    pub cue: u64
+    pub next_cue: u64
+    pub bus: u64
+    pub link: u64
+    pub next_link: u64
+}
+
+pub fn unit(p: Pos, s: Spec, mount: u8) -> Unit {
+    let stacks = Vec.with_capacity<Stack>(s.slots().to_u64())
+    for _ in 0u8..s.slots() { stacks.push(empty()) }
+    Unit {
+        p, s, block: content.id_hash(NS, s.path()), mount, sides: side_mask(s, mount),
+        signal: 0, active: true, charge: 0, credit: 0, piece: 0, fluid: 0, phase: 0,
+        output: 0, factor: 0, slots: move stacks, returns: empty(), visual: 255, published: 0, bound: [unbound(); 7], sync_slots: true, inputs: [plain_input(0); 7],
+        accepted: [0u64; 7], sent: [0u64; 7], stamp: 0, revision: 1, loaded: false,
+        registered: false, running: false, retire: false, shell_pending: false, placed: false, last: 0, cue: 0, next_cue: 0,
+        bus: NO_TICK, link: NO_TICK, next_link: 0,
+    }
+}
+
+pub fn Unit.changed(mut u: Unit) {
+    u.revision = if u.revision == NO_TICK { 1u64 } else { u.revision + 1 }
+}
+
+pub fn Unit.allowance(u: Unit, incoming: bool, side: u8, now: u64) -> u64 {
+    if !u.loaded || u.retire || !u.active { return 0 }
+    let side_index = if side == prim.FACE_NONE { 6u64 } else { side.to_u64() }
+    if side_index > 6 { return 0 }
+    let mode = if side_index < 6 { side_code(u.sides, side) } else { 0u8 }
+    if incoming {
+        if !u.s.can_receive() || mode == 1 || mode == 3 { return 0 }
+    } else if !u.s.can_send() || mode > 1 { return 0 }
+    let max_rate = u.s.rate()
+    let used = if u.stamp != now { 0u64 }
+        else if incoming { u.accepted[side_index] } else { u.sent[side_index] }
+    if used >= max_rate { return 0 }
+    if incoming { return fill_amount(u.charge, u.s.capacity(), max_rate, max_rate - used) }
+    std.num.min(u.charge, max_rate - used)
+}
+
+pub fn Unit.record(mut u: Unit, incoming: bool, side: u8, now: u64, amount: u64) {
+    if amount == 0 { return }
+    let side_index = if side == prim.FACE_NONE { 6u64 } else { side.to_u64() }
+    if u.stamp != now {
+        u.accepted = [0u64; 7]
+        u.sent = [0u64; 7]
+        u.stamp = now
+    }
+    if incoming {
+        u.accepted[side_index] += amount
+        u.charge += amount
+    } else {
+        u.sent[side_index] += amount
+        u.charge -= amount
+    }
+    u.changed()
+}
+
+pub fn Unit.can_fill(u: Unit, slot: u64, source: Stack, rule: Input) -> u64 {
+    if slot >= u.slots.len() || rule.maximum == 0 || source.id == 0 { return 0 }
+    if u.s.kind == ORB && (slot == 0 || u.slots[0].id != 0) { return 0 }
+    if u.slots[slot].count == 0 { return rule.maximum }
+    if !u.slots[slot].same(source) || u.slots[slot].count >= rule.maximum { return 0 }
+    rule.maximum - u.slots[slot].count
+}
+
+pub fn Unit.put(mut u: Unit, index: u64, move stack: Stack, rule: Input) {
+    u.sync_slots = true
+    u.slots[index] = move stack
+    u.inputs[index] = rule
+    if u.s.kind == ORB { u.credit = 0; u.piece = 0 }
+    u.changed()
+}
+
+pub fn Unit.withdraw(mut u: Unit, index: u64, amount: u64) {
+    u.sync_slots = true
+    u.slots[index].take(amount)
+    if u.slots[index].id == 0 { u.inputs[index] = plain_input(0) }
+    if u.s.kind == ORB { u.credit = 0; u.piece = 0 }
+    u.changed()
+}
+
+pub fn Unit.add(mut u: Unit, index: u64, move stack: Stack, rule: Input, amount: u64) {
+    stack.count = u.slots[index].count + amount
+    u.put(index, move stack, rule)
+}
+
+pub fn Unit.combust(mut u: Unit, ticks: u64) {
+    if u.s.kind != FURNATOR || !u.active || ticks == 0 { return }
+    let fuel = u.inputs[1]
+    let burn = burn_for(u.s, u.charge, u.credit, u.piece, fuel.fuel, u.slots[1].count, ticks)
+    u.output = burn.fe - u.charge
+    if u.output == 0 { return }
+    u.charge = burn.fe
+    u.credit = burn.credit
+    u.piece = burn.size
+    if burn.used > 0 {
+        if fuel.rest != 0 {
+            u.put(1, item(fuel.rest, 1), plain_input(0))
+        } else {
+            u.withdraw(1, burn.used)
+        }
+    }
+    u.changed()
+}
+
+pub fn Unit.unattended(u: Unit) -> bool {
+    u.s.kind == FURNATOR && u.slots[0].id == 0 && u.signal == 0 && !u.retire
+        && u.charge < u.s.capacity() && (u.credit > 0 || u.inputs[1].fuel > 0)
+}
+
+pub fn Unit.lava(mut u: Unit) {
+    if !u.active || u.s.kind != MAGMATOR || u.charge >= u.s.capacity() { return }
+    if u.credit == 0 && u.fluid > 0 {
+        let n = std.num.min(u.fluid, 100u64)
+        u.fluid -= n
+        u.changed()
+        // The first fill primes the generator. Later batches pay 100 FE/mB.
+        if u.phase == 0 { u.phase = 1; return }
+        u.credit = n * 100
+        u.piece = u.credit
+    }
+    u.output = fill_amount(u.charge, u.s.capacity(), u.credit, u.s.output())
+    if u.output > 0 {
+        u.charge += u.output
+        u.credit -= u.output
+        if u.credit == 0 { u.piece = 0 }
+        u.changed()
+    }
+}
+
+pub fn Unit.ambient(mut u: Unit, percent: u64) {
+    if u.s.kind != SOLAR && u.s.kind != THERMO { return }
+    if percent != u.factor { u.factor = percent; u.changed() }
+    if !u.active || percent == 0 || (u.s.kind == THERMO && u.fluid == 0) { return }
+    let potential = if u.s.kind == SOLAR { u.s.output() * std.num.min(percent, 100u64) / 100 }
+        else { thermal_rate(u.s, percent) }
+    u.output = fill_amount(u.charge, u.s.capacity(), potential, potential)
+    if u.output == 0 { return }
+    u.charge += u.output
+    if u.s.kind == THERMO {
+        u.phase += 1
+        if u.phase >= 40 { u.fluid -= 1; u.phase = 0 }
+    }
+    u.changed()
+}
+
+pub fn Unit.charge_items(mut u: Unit) {
+    if !u.active || u.s.kind == ORB { return }
+    let budget = u.s.rate()
+    for i in 0u64..u.slots.len() {
+        let cap = u.inputs[i].cap
+        if cap == 0 { continue }
+        let from_item = u.s.drains(i.to_u8())
+        let max_fe = if from_item { u.s.capacity() - u.charge } else { u.charge }
+        let amount = transfer_item(mut u.slots[i], cap, std.num.min(budget, max_fe), from_item)
+        if amount == 0 { continue }
+        if from_item { u.charge += amount; budget -= amount } else { u.charge -= amount }
+        u.changed()
+        if budget == 0 { break }
+    }
+}

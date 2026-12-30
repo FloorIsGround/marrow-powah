@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PPP",
+    "JJJ",
+    "PPP"
+  ],
+  "key": {
+    "J": "minecraft:iron_bars",
+    "P": "powah:dielectric_paste"
+  },
+  "result": {
+    "id": "powah:dielectric_rod_horizontal",
+    "count": 8
+  }
+}

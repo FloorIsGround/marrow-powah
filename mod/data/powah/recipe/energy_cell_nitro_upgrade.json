@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MCM",
+    "UDU",
+    "MCM"
+  ],
+  "key": {
+    "C": "powah:capacitor_nitro",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_nitro",
+    "U": "powah:energy_cell_spirited"
+  },
+  "result": {
+    "id": "powah:energy_cell_nitro",
+    "count": 1
+  }
+}

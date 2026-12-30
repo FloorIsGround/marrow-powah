@@ -1,0 +1,48 @@
+namespace powah
+
+test "a device can only deliver real charge, and unrelated components survive" {
+    let registry = known_devices()
+    let a = item(battery(0), 1)
+    let patch = component.ComponentPatch.new()
+    patch.set_key("powah:test", [7u8, 5, 3])
+    let assert .Some(raw) = component.encode_patch_checked(patch)
+    a.data = move raw
+    let cap = limit(registry, a)
+    assert cap == 1000000
+    assert transfer_item(mut a, cap, NO_TICK, false) == cap
+    assert a.fe() == .Some(cap)
+    assert transfer_item(mut a, cap, 3, false) == 0
+    assert transfer_item(mut a, cap, 13, true) == 13
+    assert transfer_item(mut a, cap, NO_TICK, true) == cap - 13
+    assert transfer_item(mut a, cap, 17, true) == 0
+    let assert .Some(props) = a.patch()
+    let assert .Some(data) = props.get_payload("powah:test")
+    assert data.len() == 3 && data[2] == 3 && props.has_key(component.KEY_BAR)
+    a.count = 2
+    assert limit(registry, a) == 0 && a.fe() is .None
+}
+
+test "charge spoofing and invalid device identity fail closed" {
+    let registry = known_devices()
+    let gadget = item(prim.id_hash_full("mininggadgets:mininggadget_fancy"), 1)
+    assert limit(registry, gadget) == 1000000
+    let p = component.ComponentPatch.new()
+    for value in [0i64, -1, 1000000, 2000000, 5000000, 10000000, 10000001] {
+        let cap = component.encode_energy_i64(value)
+        p.set_key("mininggadgets:energy_capacity", cap.view_of())
+        let assert .Some(blob) = component.encode_patch_checked(p)
+        gadget.data = move blob
+        if value == 0 || value < 0 || value > 10000000 { assert limit(registry, gadget) == 0 }
+        else { assert limit(registry, gadget) == value.to_u64() }
+    }
+    let false_charge = component.encode_energy_typed(1, 255)
+    p.set_key(component.KEY_ENERGY, false_charge.view_of())
+    let assert .Some(after) = component.encode_patch_checked(p)
+    gadget.data = move after
+    assert gadget.fe() is .None
+    assert transfer_item(mut gadget, 1000000, 10, true) == 0
+    gadget.id = prim.id_hash_full("minecraft:stick")
+    assert limit(registry, gadget) == 0
+    gadget.data.push(1)
+    assert !gadget.valid() && gadget.fe() is .None
+}

@@ -1,0 +1,247 @@
+namespace powah
+
+// Stable numeric codes are shared by the save codec and the menu protocol.
+pub const FURNATOR: u8 = 1
+pub const MAGMATOR: u8 = 2
+pub const THERMO: u8 = 3
+pub const SOLAR: u8 = 4
+pub const CELL: u8 = 5
+pub const CABLE: u8 = 6
+pub const ROD: u8 = 7
+pub const DISCHARGER: u8 = 8
+pub const HOPPER: u8 = 9
+pub const ORB: u8 = 10
+
+pub const TIER_COUNT: u8 = 7
+pub const MAX_TANK: u64 = 4000
+pub const NO_TICK: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+@derive(Copy, Eq)
+pub struct Spec {
+    pub kind: u8
+    pub tier: u8
+}
+
+pub fn spec(kind: u8, tier: u8) -> Spec {
+    Spec { kind: kind, tier: tier }
+}
+
+pub fn Spec.valid(s: Spec) -> bool {
+    s.kind >= FURNATOR && s.kind <= ORB && s.tier < TIER_COUNT && (s.kind != ORB || s.tier == 0)
+}
+
+pub fn tier_id(tier: u8) -> str {
+    match tier {
+        0 => "starter", 1 => "basic", 2 => "hardened", 3 => "blazing",
+        4 => "niotic", 5 => "spirited", 6 => "nitro", _ => "",
+    }
+}
+
+pub fn tier_name(tier: u8) -> str {
+    match tier {
+        0 => "Starter", 1 => "Basic", 2 => "Hardened", 3 => "Blazing",
+        4 => "Niotic", 5 => "Spirited", 6 => "Nitro", _ => "",
+    }
+}
+
+pub fn family(kind: u8) -> str {
+    match kind {
+        FURNATOR => "furnator", MAGMATOR => "magmator", THERMO => "thermo_generator",
+        SOLAR => "solar_panel", CELL => "energy_cell", CABLE => "energy_cable",
+        ROD => "energizing_rod", DISCHARGER => "energy_discharger", HOPPER => "energy_hopper",
+        ORB => "energizing_orb", _ => "",
+    }
+}
+
+pub fn Spec.path(s: Spec) -> str {
+    let prefix = family(s.kind)
+    if s.kind == ORB { return prefix }
+    let tier = tier_id(s.tier)
+    "${prefix}_$tier"
+}
+
+pub fn multiplier(tier: u8) -> u64 {
+    match tier {
+        0 => 1, 1 => 4, 2 => 10, 3 => 40, 4 => 100, 5 => 400, 6 => 2000, _ => 0,
+    }
+}
+
+pub fn Spec.generator(s: Spec) -> bool {
+    s.kind >= FURNATOR && s.kind <= SOLAR
+}
+
+pub fn Spec.capacity(s: Spec) -> u64 {
+    let scale = multiplier(s.tier)
+    if s.generator() { return 20000 * scale }
+    if s.kind == ROD { return 10000 * scale }
+    if s.kind == CELL || s.kind == HOPPER || s.kind == DISCHARGER { return 1000000 * scale }
+    0
+}
+
+pub fn Spec.rate(s: Spec) -> u64 {
+    let scale = multiplier(s.tier)
+    if s.generator() { return 80 * scale }
+    match s.kind {
+        CABLE => 500 * scale,
+        ROD => 100 * scale,
+        CELL | HOPPER | DISCHARGER => 1000 * scale,
+        _ => 0,
+    }
+}
+
+pub fn Spec.output(s: Spec) -> u64 {
+    if s.kind == FURNATOR || s.kind == MAGMATOR { return 20 * multiplier(s.tier) }
+    if s.kind != THERMO && s.kind != SOLAR { return 0 }
+    match s.tier {
+        0 => 20, 1 => 60, 2 => 100, 3 => 200, 4 => 400, 5 => 800, 6 => 2000, _ => 0,
+    }
+}
+
+pub fn Spec.can_receive(s: Spec) -> bool {
+    s.kind == CELL || s.kind == HOPPER || s.kind == ROD
+}
+
+pub fn Spec.can_send(s: Spec) -> bool {
+    s.generator() || s.kind == CELL || s.kind == DISCHARGER
+}
+
+pub fn Spec.slots(s: Spec) -> u8 {
+    match s.kind {
+        ORB | DISCHARGER => 7, FURNATOR | CELL => 2, THERMO | MAGMATOR => 1, _ => 0,
+    }
+}
+
+pub fn Spec.drains(s: Spec, slot: u8) -> bool {
+    s.kind == DISCHARGER && slot < s.slots()
+}
+
+@derive(Copy, Eq, Hash)
+pub struct Pos {
+    pub dim: i32
+    pub x: i32
+    pub y: i32
+    pub z: i32
+}
+
+pub fn pos(dim: i32, x: i32, y: i32, z: i32) -> Pos {
+    Pos { dim: dim, x: x, y: y, z: z }
+}
+
+pub fn Pos.valid(p: Pos) -> bool {
+    p.x >= -30000000 && p.x <= 30000000 && p.z >= -30000000 && p.z <= 30000000
+        && p.y >= -2048 && p.y < 2048
+}
+
+pub fn Pos.neighbor(p: Pos, face: u8) -> Pos {
+    let q = p
+    match face {
+        0 => { q.y -= 1 }, 1 => { q.y += 1 },
+        2 => { q.z -= 1 }, 3 => { q.z += 1 },
+        4 => { q.x -= 1 }, 5 => { q.x += 1 }, _ => {},
+    }
+    q
+}
+
+pub fn Pos.within_orb(p: Pos, q: Pos) -> bool {
+    if p.dim != q.dim || !p.valid() || !q.valid() { return false }
+    let x = p.x - q.x
+    let y = p.y - q.y
+    let z = p.z - q.z
+    x >= -4 && x <= 4 && y >= -4 && y <= 4 && z >= -4 && z <= 4
+}
+
+pub fn fuel_fe(ticks: i32) -> u64 {
+    if ticks <= 0 { return 0 }
+    ticks.to_u64() * 30
+}
+
+// Fuel is prepaid when a piece is consumed, in FE. An interrupted burn
+// keeps the unpaid fraction available, including the last partial tick.
+@derive(Copy, Eq)
+pub struct Burn {
+    pub fe: u64
+    pub credit: u64
+    pub size: u64
+    pub used: u64
+}
+
+pub fn burn_for(s: Spec, current: u64, credit: u64, size: u64, price: u64, items: u64, ticks: u64) -> Burn {
+    let step = Burn { fe: current, credit: credit, size: size, used: 0 }
+    let rate = s.output()
+    if ticks == 0 || rate == 0 || current >= s.capacity() || (s.kind != FURNATOR && s.kind != MAGMATOR) {
+        return step
+    }
+    // Starting the next piece consumes a new tick, even when the
+    // preceding piece paid less than the rated output. Consume whole
+    // pieces arithmetically, then at most one partial piece.
+    let left = ticks
+    if credit != 0 {
+        let due = std.num.min(credit, s.capacity() - current)
+        let duration = 1u64 + (due - 1) / rate
+        let paid = if ticks >= duration { due } else { ticks * rate }
+        step.fe += paid
+        step.credit -= paid
+        if step.credit == 0 { step.size = 0 }
+        if ticks <= duration { return step }
+        left -= duration
+    }
+    if step.fe >= s.capacity() || price == 0 || price > 64424509410u64 || items == 0 { return step }
+    let width = 1u64 + (price - 1) / rate
+    let full = std.num.min(items, std.num.min((s.capacity() - step.fe) / price, left / width))
+    step.used = full
+    step.fe += full * price
+    left -= full * width
+    if step.fe < s.capacity() && left > 0 && step.used < items {
+        let due = std.num.min(price, s.capacity() - step.fe)
+        let paid = if left > due / rate { due } else { left * rate }
+        step.fe += paid
+        step.credit = price - paid
+        step.size = if step.credit == 0 { 0u64 } else { price }
+        step.used += 1
+    }
+    step
+}
+
+pub fn sunlight(day: i64, rain: f32, thunder: f32, sky: bool) -> u64 {
+    if !sky || thunder > 0.5 || day < 0 { return 0 }
+    let time = day % 24000
+    if time > 12522 && time < 23478 { return 0 }
+    if rain > 0.2 { 80 } else { 100 }
+}
+
+pub fn side_mask(s: Spec, mount: u8) -> u16 {
+    if s.kind == SOLAR { return 0xFFD }
+    if s.kind == ROD && mount < 6 { return 0xFFFu16 ^ (3u16 << (mount.to_u16() * 2)) }
+    if s.can_send() && s.kind != CELL { return 0x555 }
+    0
+}
+
+pub fn side_code(mask: u16, side: u8) -> u8 {
+    if side >= 6 { return 3 }
+    ((mask >> (side.to_u16() * 2)) & 3).to_u8()
+}
+
+pub fn cycle_side(mask: u16, side: u8) -> u16 {
+    if side >= 6 { return mask }
+    let shift = side.to_u16() * 2
+    (mask & (0xFFFFu16 ^ (3u16 << shift))) | (((side_code(mask, side) + 1) & 3).to_u16() << shift)
+}
+
+pub fn enabled(mode: u8, powered: bool) -> bool {
+    mode == 0 || (mode == 1 && powered) || (mode == 2 && !powered)
+}
+
+pub fn accepted(from: Spec, send: u8, into: Spec, receive: u8) -> bool {
+    if !from.can_send() || !into.can_receive() || send > 1 || (receive != 0 && receive != 2) { return false }
+    from.kind != CELL || into.kind != CELL || send == 1 || receive == 2
+}
+
+pub fn thermal_rate(s: Spec, percent: u64) -> u64 {
+    if s.kind != THERMO || percent == 0 || percent > 10000 { return 0 }
+    s.output() * percent / 100
+}
+
+pub fn fill_amount(current: u64, capacity: u64, request: u64, allowance: u64) -> u64 {
+    if current >= capacity { return 0 }
+    std.num.min(capacity - current, std.num.min(request, allowance))
+}

@@ -1,0 +1,107 @@
+namespace powah
+
+pub fn feedback(pid: u32, text: str) needs { marrow.WorldWrite } {
+    let _ = marrow.WorldWrite.send_player_message(pid, marrow.MSG_KIND_ACTIONBAR, text)
+}
+
+pub fn bucket(u: Unit, id: u64) -> u64 {
+    if u.s.liquid() == 0 { return 0 }
+    let empty_bucket = prim.id_hash_full("minecraft:bucket")
+    let full = if u.s.kind == MAGMATOR { prim.id_hash_full("minecraft:lava_bucket") }
+        else { prim.id_hash_full("minecraft:water_bucket") }
+    if id == full && u.fluid <= MAX_TANK - 1000 { return empty_bucket }
+    if id == empty_bucket && u.fluid >= 1000 { return full }
+    0
+}
+
+pub fn Grid.fill_by_hand(mut g: Grid, i: u64, pid: u32, slot: u16, h: marrow.StackHandle, creative: bool) -> bool
+    needs { marrow.Core, marrow.WorldWrite } {
+    let into = bucket(g.members[i], h.key.bits)
+    if into == 0 { return false }
+    if !creative && !change_hand(pid, slot, h, handle(into, 1, 0)) { return false }
+    if into == prim.id_hash_full("minecraft:bucket") { g.members[i].fluid += 1000 }
+    else { g.members[i].fluid -= 1000 }
+    g.members[i].changed()
+    g.members[i].publish()
+    g.dirty = true
+    true
+}
+
+pub fn Unit.pop_slot(u: Unit) -> Option<u64> {
+    if u.slots[0].count > 0 { return .Some(0) }
+    for d in 0u64..6u64 {
+        let index = 6 - d
+        if u.slots[index].count > 0 { return .Some(index) }
+    }
+    .None
+}
+
+pub fn Grid.exchange_orb(mut g: Grid, i: u64, pid: u32, slot: u16, h: marrow.StackHandle)
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    if h.amount <= 0 || h.key.bits == 0 || g.members[i].slots[0].count != 0 {
+        let .Some(j) = g.members[i].pop_slot() else { return }
+        let .Some(out) = g.members[i].slots[j].live() else { return }
+        if h.amount <= 0 && player_move(pid, slot, out, out.amount, true) == out.amount {
+            let paid = player_move(pid, slot, out, out.amount, false)
+            if paid <= 0 { return }
+            g.members[i].withdraw(j, paid.to_u64())
+        } else {
+            if !marrow.WorldWrite.player_give(pid, out.key.bits, out.aux_val.to_u32(), out.amount.to_u32()) { return }
+            g.members[i].withdraw(j, out.amount.to_u64())
+        }
+    } else {
+        let .Some(a) = read_item(h) else { return }
+        let next = 0u64
+        for j in 1u64..7u64 { if g.members[i].slots[j].count == 0 { next = j; break } }
+        if next == 0 || player_move(pid, slot, h, -1, false) != -1 { return }
+        g.members[i].add(next, move a, plain_input(1), 1)
+    }
+    g.members[i].sync_vanilla()
+    g.dirty = true
+}
+
+pub fn Grid.interact(mut g: Grid, e: marrow.EventContext) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let p = pos(e.dim, e.x, e.y, e.z)
+    if g.stopped || !g.ready || e.face >= 6 || e.hand > 1 || !reachable(e.player_id, p) { return }
+    let .Some(player) = marrow.WorldRead.player_vitals(e.player_id) else { return }
+    let selected = marrow.WorldRead.player_selected_slot(e.player_id.to_u64())
+    if selected > 8 { return }
+    let slot = if e.hand == 1 { 40u16 } else { selected.to_u16() }
+    let h = marrow.WorldRead.player_slot_get(e.player_id, slot)
+    let wrench = h.key.bits == prim.id_hash_full("powah:wrench")
+    let sneak = (player.flags & marrow.PLAYER_FLAG_SNEAKING) != 0 || (e.flags & 1) != 0
+    if sneak && h.amount > 0 && !wrench { return }
+    g.drain_vanilla()
+    if !g.reconcile(p) && g.live(p) is .None { return }
+    let .Some(i) = g.live(p) else { return }
+    if g.members[i].block != e.block_hash { return }
+    let s = g.members[i].s
+    if sneak && wrench && e.hand == 0 {
+        marrow.Core.cancel_event()
+        let _ = marrow.WorldWrite.player_break_block_later(e.player_id, p.dim, p.x, p.y, p.z)
+        return
+    }
+    if s.kind == ROD { return }
+    if s.kind == CABLE && wrench {
+        marrow.Core.cancel_event()
+        g.members[i].toggle(e.face)
+        g.dirty = true
+        g.rebuild = true
+        let face = face_name(e.face)
+        let state = if side_code(g.members[i].sides, e.face) == 3 { "disabled" } else { "enabled" }
+        feedback(e.player_id, "Cable $face $state")
+        return
+    }
+    marrow.Core.cancel_event()
+    if s.kind == ORB { g.exchange_orb(i, e.player_id, slot, h); return }
+    if g.fill_by_hand(i, e.player_id, slot, h, player.game_mode == marrow.GAME_MODE_CREATIVE) { return }
+    g.open(i, e.player_id)
+}
+
+pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let e = marrow.Core.event_context()
+    if e.player_id == 0 || identify(e.block_hash) is .None { return }
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    lease.value.interact(e)
+    marrow.state_release(move lease)
+}

@@ -1,0 +1,222 @@
+namespace powah
+
+// Physical inventory order in the GUI is the backpack, hotbar, offhand,
+// then cursor. Offhand and cursor are implicit swap endpoints only.
+pub fn player_slot(offset: u64) -> u16 {
+    if offset < 27 { return (offset + 9).to_u16() }
+    if offset < 36 { return (offset - 27).to_u16() }
+    if offset == 36 { return 40 }
+    if offset == 37 { return 41 }
+    marrow.STORAGE_SLOT_ANY
+}
+
+pub fn from_handle(h: marrow.StackHandle) -> storage.SlotStack needs { marrow.WorldRead } {
+    if h.amount <= 0 || h.key.bits == 0 { return storage.SlotStack.empty() }
+    storage.SlotStack.new(h.key.bits, h.amount.to_i32(), stack_size(h).to_i32(), h.aux_val.to_u32())
+}
+
+pub fn from_slot(s: storage.SlotStack) -> marrow.StackHandle {
+    if s.is_empty() { return marrow.stack_handle_empty() }
+    handle(s.item_hash, s.count.to_u64(), s.meta_id)
+}
+
+pub fn player_move(pid: u32, slot: u16, h: marrow.StackHandle, delta: i64, dry: bool) -> i64 needs { marrow.WorldWrite } {
+    if delta == 0 || h.key.bits == 0 || h.aux_val >= 0xFFFF_FFFF { return 0 }
+    marrow.WorldWrite.player_inventory_transfer(pid, slot, h.key.bits, h.aux_val.to_u32(), delta, 0, dry).moved
+}
+
+pub fn change_hand(pid: u32, index: u16, old: marrow.StackHandle, value: marrow.StackHandle) -> bool
+    needs { marrow.Core, marrow.WorldWrite } {
+    if old.amount <= 0 || value.amount != 1 || player_move(pid, index, old, -1, false) != -1 { return false }
+    if old.amount == 1 && player_move(pid, index, value, 1, false) == 1 { return true }
+    if marrow.WorldWrite.player_give(pid, value.key.bits, value.aux_val.to_u32(), 1) { return true }
+    if player_move(pid, index, old, 1, false) != 1 { marrow.Core.log(.Error, "Powah could not restore exchanged item") }
+    false
+}
+
+pub fn rescue_cursor(pid: u32) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let h = marrow.WorldRead.player_slot_get(pid, 41)
+    if h.amount <= 0 || h.amount > 99 { return }
+    let paid = -player_move(pid, 41, h, -h.amount, false)
+    if paid > 0 && !marrow.WorldWrite.player_give(pid, h.key.bits, h.aux_val.to_u32(), paid.to_u32()) {
+        if player_move(pid, 41, h, paid, false) != paid { marrow.Core.log(.Error, "Powah cursor recovery failed") }
+    }
+}
+
+pub fn toss(pid: u32, h: marrow.StackHandle) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some((p, yaw, pitch)) = marrow.WorldRead.player_pose(pid) else { return false }
+    let degrees = 0.017453292519943295f64
+    let a = yaw.to_f64() * degrees
+    let b = pitch.to_f64() * degrees
+    let along = 0.3 * std.f64.cos(b)
+    let speed = marrow.Vec3d { x: -along * std.f64.sin(a), y: 0.1 - 0.3 * std.f64.sin(b), z: along * std.f64.cos(a) }
+    p.y += 1.3
+    marrow.WorldWrite.drop_item_ex(marrow.WorldRead.player_dim(pid), p, speed, h, 40)
+}
+
+@derive(Copy)
+pub struct Exchange {
+    pub index: u16
+    pub value: storage.SlotStack
+    pub delta: i64
+}
+
+pub fn inventory_edits(before: [storage.SlotStack], after: storage.ContainerSession, n: u64) -> Vec<Exchange> {
+    let changes: Vec<Exchange> = []
+    for phase in 0u8..2u8 {
+        for offset in 0u64..38u64 {
+            let a = before[n + offset]
+            let b = if offset == 37 { after.carried } else { after.slots[n + offset] }
+            let same = a.item_hash == b.item_hash && a.meta_id == b.meta_id
+            let change = if same { b.count - a.count } else if phase == 0 { -a.count } else { b.count }
+            if (phase == 0 && change < 0) || (phase == 1 && change > 0) {
+                changes.push(Exchange { index: player_slot(offset), value: if change < 0 { a } else { b }, delta: change.to_i64() })
+            }
+        }
+    }
+    changes
+}
+
+priv fn undo(pid: u32, edits: [Exchange]) needs { marrow.Core, marrow.WorldWrite } {
+    let end = edits.len()
+    while end > 0 {
+        end -= 1
+        let op = edits[end]
+        if player_move(pid, op.index, from_slot(op.value), -op.delta, false) != -op.delta {
+            marrow.Core.log(.Error, "Powah inventory rollback failed")
+        }
+    }
+}
+
+priv fn exchange(pid: u32, before: [storage.SlotStack], after: storage.ContainerSession, n: u64) -> bool
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let edits = inventory_edits(before, after, n)
+    if after.dropped_items.len() > 1 { return false }
+    for i in 0u64..edits.len() {
+        let e = edits[i]
+        if e.delta < 0 && player_move(pid, e.index, from_slot(e.value), e.delta, true) != e.delta { return false }
+    }
+    for i in 0u64..edits.len() {
+        let e = edits[i]
+        let actual = player_move(pid, e.index, from_slot(e.value), e.delta, false)
+        if actual != e.delta {
+            edits[i].delta = actual
+            undo(pid, edits.view_of()[0u64..i + 1])
+            return false
+        }
+    }
+    if after.dropped_items.len() == 1 && !toss(pid, from_slot(after.dropped_items[0])) {
+        undo(pid, edits.view_of())
+        return false
+    }
+    true
+}
+
+pub fn inventory_model(pid: u32, u: Unit, initial: [storage.SlotStack]) -> storage.ContainerSession {
+    let p = u.p
+    let model = storage.ContainerSession.new(pid.to_u64(), MENU.to_u32(), p.dim, p.x, p.y, p.z)
+    let n = u.slots.len()
+    for j in 0u64..n {
+        let fuel = u.s.kind == FURNATOR && j == 1
+        let _ = model.add_slot(if fuel { .MachineFuel } else { .MachineInput }, 1, 0, 0, u.slot_limit(j).to_i32(), j + 1)
+    }
+    for offset in 0u64..37u64 {
+        let kind: storage.SlotKind = if offset < 27 { .PlayerMain } else if offset < 36 { .PlayerHotbar } else { .PlayerOffhand }
+        let _ = model.add_slot(kind, if offset < 27 { 2u8 } else if offset < 36 { 3u8 } else { 4u8 }, 0, 0, 0, 0)
+    }
+    for j in 0u64..n + 37 { model.slots[j] = initial[j] }
+    model.carried = initial[n + 37]
+    model.add_rule(1, 3, 0, true)
+    model.add_rule(1, 2, 1, true)
+    model.add_rule(2, 1, 0, false)
+    model.add_rule(3, 1, 0, false)
+    model.add_rule(2, 3, 1, false)
+    model.add_rule(3, 2, 1, false)
+    model
+}
+
+priv fn source_slot(a: Intent, n: u64) -> u64 {
+    if a.kind == QUICK { return a.target.to_u64() }
+    if a.kind == NUMBER { return n + (if a.extra == 40 { 36u64 } else { 27u64 + a.extra.to_u64() }) }
+    n + 37
+}
+
+pub fn apply_intent(mut m: storage.ContainerSession, a: Intent, creative: bool) -> bool {
+    if a.kind == DRAG {
+        let start = a.extra.to_i32() * 4
+        let _ = storage.apply_click(mut m, m.screen_rev, storage.CONTAINER_SLOT_OUTSIDE, .QuickCraft, start, creative, true)
+        for j in 0u64..a.drag.len() {
+            let _ = storage.apply_click(mut m, m.screen_rev, a.drag[j].to_i32(), .QuickCraft, start + 1, creative, true)
+        }
+        return storage.apply_click(mut m, m.screen_rev, storage.CONTAINER_SLOT_OUTSIDE, .QuickCraft, start + 2, creative, true).changed
+    }
+    let action: storage.SlotAction = match a.kind {
+        LEFT => .PickupLeft, RIGHT => .PickupRight, QUICK => .QuickMove, NUMBER => .SwapHotbar,
+        CLONE => .CloneCreative, DROP => if a.extra == 1 { .ThrowAll } else { .ThrowOne }, ALL => .PickupAll,
+        _ => return false,
+    }
+    let slot = if a.target == MISS { storage.CONTAINER_SLOT_OUTSIDE } else { a.target.to_i32() }
+    storage.apply_click(mut m, m.screen_rev, slot, action, if a.kind == NUMBER { a.extra.to_i32() } else { 0i32 }, creative, true).changed
+}
+
+pub fn Grid.move_items(mut g: Grid, i: u64, pid: u32, a: Intent, creative: bool) -> bool
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let s = g.members[i].s
+    let n = g.members[i].slots.len()
+    if !a.allowed(n.to_u8()) || s.kind == ORB { return false }
+    let before = [storage.SlotStack.empty(); 45]
+    for j in 0u64..n {
+        let .Some(h) = g.members[i].slots[j].live() else { return false }
+        before[j] = from_handle(h)
+    }
+    for offset in 0u64..38u64 {
+        let h = marrow.WorldRead.player_slot_get(pid, player_slot(offset))
+        if h.amount > 99 || h.amount < 0 || h.aux_val >= 0xFFFF_FFFF { return false }
+        before[n + offset] = from_handle(h)
+    }
+    let m = inventory_model(pid, g.members[i], before)
+    let incoming = before[source_slot(a, n)]
+    let dim = g.members[i].p.dim
+    if !incoming.is_empty() {
+        let .Some(stack) = read_item(from_slot(incoming)) else { return false }
+        for j in 0u64..n {
+            if classify(g.devices, s, dim, j.to_u8(), stack, incoming.meta_id) is .Some(rule) {
+                m.defs[j].max_stack_override = rule.maximum.to_i32()
+                m.add_item_tag(incoming.item_hash, j + 1)
+            }
+        }
+    }
+    let original = storage.compute_total_mass(m)
+    if !apply_intent(mut m, a, creative) { return false }
+    if !(creative && (a.kind == CLONE || (a.kind == DRAG && a.extra == 2))) {
+        let after = storage.compute_total_mass(m)
+        if !storage.mass_totals_equal(original.view_of(), after.view_of()) { return false }
+    }
+
+    // Resolve every prospective slot, including the complete component
+    // patch, before changing either inventory. An invalid device or a full
+    // patch can never turn an item into an empty slot.
+    let next: Vec<Stack> = []
+    let rules = [plain_input(0); 7]
+    for j in 0u64..n {
+        let out = m.slots[j]
+        if out == before[j] || out.is_empty() { next.push(empty()); continue }
+        let .Some(stack) = read_item(from_slot(out)) else { return false }
+        let .Some(rule) = classify(g.devices, s, dim, j.to_u8(), stack, out.meta_id) else { return false }
+        if stack.count > rule.maximum { return false }
+        rules[j] = rule
+        next.push(move stack)
+    }
+    if !exchange(pid, before, m, n) { return false }
+    let end = n
+    while end > 0 {
+        end -= 1
+        let stack = try { next.pop()? } catch { std.NotFound { .. } => break }
+        if m.slots[end] != before[end] {
+            g.members[i].put(end, move stack, rules[end])
+            g.dirty = true
+        }
+    }
+    g.members[i].sync_vanilla()
+    true
+}

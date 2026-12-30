@@ -1,0 +1,92 @@
+namespace powah
+
+pub struct Client {
+    pub d: Display
+    pub next: u64
+    pub open: bool
+    pub settings: bool
+    pub effects: Vec<Effect>
+    pub angle: u16
+}
+
+pub fn client() -> Client { Client { d: display(), next: 0, open: false, settings: false, effects: [], angle: 0 } }
+
+pub fn on_net_s2c() needs { marrow.Core, marrow.Net } {
+    let .Some(lease) = marrow.state_claim_client<Client>(client) else { return }
+    let data = Vec.filled<u8>(MAX_UI_BYTES + 1, 0)
+    for _ in 0u64..32u64 {
+        let .Some((_, size)) = marrow.Net.recv(marrow.channel_hash(CHANNEL_DISPLAY), mut data.view_of_mut()) else { break }
+        if size.to_u64() > MAX_UI_BYTES { continue }
+        let .Some(d) = parse_display(data.view_of()[0u64..size.to_u64()]) else { continue }
+        if d.nonce != lease.value.d.nonce {
+            lease.value.next = 0
+            lease.value.settings = d.s.kind == CABLE
+        }
+        lease.value.d = move d
+    }
+    let raw = [0u8; 84]
+    for _ in 0u64..128u64 {
+        let .Some((_, size)) = marrow.Net.recv(marrow.channel_hash(CHANNEL_EFFECT), mut raw) else { break }
+        if size.to_u64() != EFFECT_BYTES { continue }
+        if effect_from(raw) is .Some(fx) { lease.value.effect_update(move fx) }
+    }
+    marrow.state_release(move lease)
+}
+
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Ui } {
+    let visible = marrow.Ui.gui_screen_id() == MENU.to_u32()
+    let .Some(lease) = marrow.state_claim_client<Client>(client) else { return }
+    lease.value.effect_age()
+    if visible && marrow.Input.action_just_pressed(marrow.ACTION_INVENTORY) { let _ = marrow.Ui.close_local_screen() }
+    if !visible && lease.value.open { lease.value.d = display(); lease.value.settings = false }
+    lease.value.open = visible
+    marrow.state_release(move lease)
+}
+
+pub fn Client.send(mut c: Client, a: Intent) needs { marrow.Net } {
+    if c.next == NO_TICK || c.d.nonce == 0 || !a.allowed(c.d.s.slots()) { return }
+    let body = request(c.d.nonce, c.next, a)
+    if marrow.Net.send_server(marrow.channel_hash(CHANNEL_INPUT), body.view_of()) { c.next += 1 }
+}
+
+pub fn Client.press(mut c: Client, at: u8, action: marrow.SlotAction) needs { marrow.Ui, marrow.Net } {
+    match action {
+        .None => {},
+        .PlaceAll | .PickupAll => c.send(intent(LEFT, at, 0)),
+        .PlaceOne | .PickupHalf => c.send(intent(RIGHT, at, 0)),
+        .HotbarSwap { bar_slot } => c.send(intent(NUMBER, at, bar_slot)),
+        .Clone => c.send(intent(CLONE, at, 0)),
+        .Drop { full_stack } => c.send(intent(DROP, at, if full_stack { 1u8 } else { 0u8 })),
+        .QuickMove => c.send(intent(QUICK, at, 0)),
+        .PickupAllMatching => c.send(intent(ALL, at, 0)),
+        .QuickCraft { drag_mode, slot_count } => {
+            if drag_mode < 1 || drag_mode > 3 || slot_count < 2 || slot_count > c.d.s.slots() + 36 { return }
+            let path = [0u32; 43]
+            if marrow.Ui.drag_slots(mut path) != slot_count.to_u32() { return }
+            let a = intent(DRAG, at, drag_mode - 1)
+            // UI drag paths count emitted slots. The side pane hides the
+            // machine slots but the server keeps their inventory indices.
+            let skip = if c.settings { c.d.s.slots() } else { 0u8 }
+            for i in 0u64..slot_count.to_u64() {
+                if path[i] >= 43 || (c.settings && path[i] >= 36) { return }
+                a.drag.push(path[i].to_u8() + skip)
+            }
+            c.send(a)
+        },
+    }
+}
+
+pub fn Stack.preview(a: Stack) -> marrow.StackHandle needs { marrow.Ui } {
+    if a.id == 0 { return marrow.stack_handle_empty() }
+    let key = if a.data.is_empty() { 0u32 } else { marrow.Ui.component_intern_client(a.data.view_of()) }
+    handle(a.id, a.count, if key == marrow.META_ID_INVALID { 0u32 } else { key })
+}
+
+pub fn item_view(h: marrow.StackHandle) -> marrow.ItemView {
+    let icon = marrow.item_view_empty()
+    if h.key.bits != 0 && h.amount > 0 {
+        icon.key = marrow.stack_handle_icon_key(h)
+        icon.count = h.amount.to_u32()
+    }
+    icon
+}

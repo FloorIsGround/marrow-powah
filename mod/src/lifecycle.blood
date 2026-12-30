@@ -1,0 +1,224 @@
+namespace powah
+
+pub fn Grid.queue(mut g: Grid, p: Pos) {
+    if !p.valid() || g.stopped { return }
+    let _ = g.pending.insert(p, 8)
+}
+
+pub fn Grid.queue_column(mut g: Grid, c: Column) {
+    let .Some(positions) = g.columns.remove(c) else { return }
+    for j in 0u64..positions.len() { g.queue(positions[j]) }
+    let _ = g.columns.insert(c, move positions)
+}
+
+pub fn Grid.queue_all(mut g: Grid) {
+    for i in 0u64..g.members.len() { g.queue(g.members[i].p) }
+}
+
+pub fn Grid.detach(mut g: Grid, i: u64, allow_sleep: bool) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if g.members[i].loaded { g.members[i].unbind() }
+    if g.members[i].registered { g.members[i].disconnect() }
+    if !g.members[i].loaded { return }
+    if allow_sleep { g.park(i) }
+    g.close_at(g.members[i].p)
+    g.members[i].loaded = false
+    g.members[i].running = false
+    g.members[i].visual = 255
+    g.members[i].published = 0
+    g.rebuild = true
+}
+
+pub fn Grid.unload(mut g: Grid, c: Column) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(positions) = g.columns.remove(c) else { return }
+    for j in 0u64..positions.len() {
+        let p = positions[j]
+        let _ = g.pending.remove(p)
+        let .Some(i) = g.index.lookup(p) else { continue }
+        g.detach(i, true)
+    }
+    let _ = g.columns.insert(c, move positions)
+}
+
+// Disposal is retried only for the contents that the host refused.
+// A replacement at the same position cannot inherit this inventory.
+pub fn Grid.destroy(mut g: Grid, i: u64) -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let p = g.members[i].p
+    g.members[i].retire = true
+    g.dirty = true
+    g.detach(i, false)
+    let _ = g.sleepers.remove(p)
+    if !p.available() { return false }
+    if g.members[i].shell_pending {
+        let .Some(shell) = machine_item(g.members[i]) else { return false }
+        if !drop_stack(p, mut shell) { return false }
+        g.members[i].shell_pending = false
+    }
+    if !drop_stack(p, mut g.members[i].returns) { return false }
+    for j in 0u64..g.members[i].slots.len() {
+        if !drop_stack(p, mut g.members[i].slots[j]) { return false }
+    }
+    g.erase(i)
+    true
+}
+
+pub fn Grid.reclassify(mut g: Grid, i: u64) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let s = g.members[i].s
+    for j in 0u64..g.members[i].slots.len() {
+        g.members[i].inputs[j] = plain_input(0)
+        if g.members[i].slots[j].id == 0 { continue }
+        let .Some(h) = g.members[i].slots[j].live() else { continue }
+        if classify(g.devices, s, g.members[i].p.dim, j.to_u8(), g.members[i].slots[j], h.aux_val.to_u32()) is .Some(rule) {
+            if g.members[i].slots[j].count <= rule.maximum { g.members[i].inputs[j] = rule }
+        }
+    }
+}
+
+pub fn read_mount(state: u32, s: Spec) -> u8 needs { marrow.WorldRead } {
+    if s.kind != ROD && s.kind != HOPPER { return 0 }
+    for side in 0u8..6u8 {
+        if marrow.WorldRead.block_state_with(state, "facing", face_name(side)) == .Some(state) {
+            return if s.kind == ROD { side ^ 1 } else { side }
+        }
+    }
+    if s.kind == HOPPER { 2 } else { 0 }
+}
+
+pub fn Grid.material(mut g: Grid, state: u32) -> Option<u64> needs { marrow.WorldRead } {
+    if state == 0 { return .Some(0) }
+    if g.signatures.lookup(state) is .Some(found) { return .Some(found) }
+    let .Some(id) = block_id(state) else { return .None }
+    if g.signatures.len() < 131072 { let _ = g.signatures.insert(state, id) }
+    .Some(id)
+}
+
+pub fn Grid.reconcile(mut g: Grid, p: Pos) -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if !g.ready || g.stopped { return false }
+    let .Some(state) = p.state() else {
+        if g.index.lookup(p) is .Some(i) { g.detach(i, true) }
+        return false
+    }
+    let .Some(id) = g.material(state) else {
+        if g.index.lookup(p) is .Some(i) { g.detach(i, false) }
+        return false
+    }
+    if g.index.lookup(p) is .Some(i) {
+        if g.members[i].block != id || g.members[i].retire {
+            if !g.destroy(i) { return false }
+        }
+    }
+    let .Some(s) = identify(id) else { return true }
+    let mount = read_mount(state, s)
+    if !g.index.contains(p) {
+        if g.members.len() >= MAX_UNITS { return false }
+        let machine = unit(p, s, mount)
+        machine.last = marrow.WorldRead.block_change_status().latest_seq
+        let _ = g.attach(move machine)
+    }
+    let .Some(i) = g.index.lookup(p) else { return false }
+    if g.members[i].mount != mount {
+        g.members[i].mount = mount
+        g.members[i].sides = side_mask(s, mount)
+        g.rebuild = true
+        g.dirty = true
+    }
+    if !g.members[i].loaded {
+        if g.sleepers.contains(p) && g.confirm_clock() { g.settle_closed(i, true) }
+        g.reclassify(i)
+        g.members[i].active = g.members[i].signal == 0
+        g.members[i].loaded = true
+        g.members[i].next_link = g.now + 20
+        g.members[i].visual = 255
+        g.members[i].output = 0
+        g.rebuild = true
+    }
+    g.members[i].sync_vanilla()
+    g.members[i].connect()
+}
+
+pub fn Grid.drain_pending(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if g.pending.len() == 0 { return }
+    let points = g.pending.keys()
+    for p in points {
+        let .Some(retries) = g.pending.remove(p) else { continue }
+        if !g.reconcile(p) && retries > 1 {
+            let _ = g.pending.insert(p, retries - 1)
+        }
+    }
+}
+
+priv fn Grid.changes(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let status = marrow.WorldRead.block_change_status()
+    if status.latest_seq == g.cursor && status.reset_epoch == g.reset_epoch && status.dropped == g.dropped { return }
+    if status.reset_epoch != g.reset_epoch || status.dropped != g.dropped || status.latest_seq < g.cursor {
+        if status.reset_epoch != g.reset_epoch || status.latest_seq < g.cursor {
+            g.cursor = 0
+            g.signatures.clear()
+            for i in 0u64..g.members.len() { g.members[i].last = 0 }
+        }
+        g.reset_epoch = status.reset_epoch
+        g.dropped = status.dropped
+        g.queue_all()
+    }
+    let items = [marrow.block_change_empty(); 128]
+    let missed = false
+    for _ in 0u32..(marrow.BLOCK_CHANGE_RING_CAP / 128u32) {
+        let received = marrow.WorldRead.block_changes(g.cursor, mut items)
+        for n in 0u64..received.to_u64() {
+            let event = items[n]
+            if event.seq <= g.cursor { continue }
+            if event.seq != g.cursor + 1 { missed = true }
+            g.cursor = event.seq
+            let p = pos(event.dim, event.x, event.y, event.z)
+            let .Some(id) = g.material(event.state) else {
+                if g.index.contains(p) { g.queue(p) }
+                continue
+            }
+            if g.index.lookup(p) is .Some(i) {
+                if event.seq <= g.members[i].last { continue }
+                if g.members[i].block != id {
+                    g.members[i].retire = true
+                    g.detach(i, false)
+                    g.queue(p)
+                } else if g.members[i].s.kind is ROD | HOPPER || !g.members[i].loaded {
+                    g.queue(p)
+                }
+            } else if identify(id) is .Some(_) { g.queue(p) }
+        }
+        if received < 128 { break }
+    }
+    if missed || g.cursor < status.latest_seq {
+        g.queue_all()
+        g.cursor = std.num.max(status.latest_seq, g.cursor)
+    }
+}
+
+priv fn Grid.columns_changed(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if g.columns.len() == 0 { return }
+    let batch = [marrow.chunk_event_empty(); 64]
+    let gap = false
+    for _ in 0u32..(marrow.CHUNK_EVENT_RING_CAP / 64u32) {
+        let n = marrow.WorldRead.chunk_events(g.chunk_cursor, mut batch)
+        for j in 0u64..n.to_u64() {
+            let e = batch[j]
+            if e.seq <= g.chunk_cursor { continue }
+            if g.chunk_cursor > 0 && e.seq != g.chunk_cursor + 1 { gap = true }
+            g.chunk_cursor = e.seq
+            if (e.kind_mask & (marrow.CHUNK_EVENT_LOAD | marrow.CHUNK_EVENT_UNLOAD)) == 0 { continue }
+            let c = Column { dim: e.dim, cx: e.cx, cz: e.cz }
+            if !g.columns.contains(c) { continue }
+            if marrow.WorldRead.is_loaded(c.dim, c.cx, c.cz) { g.queue_column(c) } else { g.unload(c) }
+        }
+        if n < 64 { break }
+    }
+    if gap { g.queue_all() }
+}
+
+pub fn Grid.prepare(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if !g.ready || g.stopped { return }
+    g.drain_vanilla()
+    g.columns_changed()
+    g.changes()
+    g.drain_pending()
+    if g.rebuild { g.topology() }
+    g.scan()
+}

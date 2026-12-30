@@ -1,0 +1,103 @@
+namespace powah
+
+test "seven stock grades keep their distinct rate and capacity curves" {
+    let values = [20u64, 80, 200, 800, 2000, 8000, 40000]
+    let sunlight = [20u64, 60, 100, 200, 400, 800, 2000]
+    for t in 0u8..7u8 {
+        let f = spec(FURNATOR, t)
+        assert f.output() == values[t.to_u64()]
+        assert spec(MAGMATOR, t).output() == f.output()
+        assert spec(SOLAR, t).output() == sunlight[t.to_u64()]
+        assert spec(THERMO, t).output() == sunlight[t.to_u64()]
+        assert f.capacity() == f.output() * 1000 && f.rate() == f.output() * 4
+        assert spec(ROD, t).rate() == f.output() * 5
+        assert spec(CABLE, t).rate() == f.output() * 25
+        assert spec(CELL, t).capacity() == f.output() * 50000
+        assert spec(CELL, t).rate() == f.output() * 50
+    }
+    assert !spec(0, 0).valid() && !spec(FURNATOR, 255).valid() && !spec(ORB, 1).valid()
+    assert spec(SOLAR, 3).path() == "solar_panel_blazing"
+    assert spec(ORB, 0).path() == "energizing_orb"
+}
+
+test "bounded charging and fuel pricing reject a malformed or exhausted source" {
+    assert fuel_fe(-1) == 0 && fuel_fe(0) == 0 && fuel_fe(1600) == 48000
+    assert fuel_fe(2147483647) == 64424509410
+    assert fill_amount(2, 19, NO_TICK, 5) == 5
+    assert fill_amount(19, 19, NO_TICK, NO_TICK) == 0
+    assert fill_amount(NO_TICK, 19, NO_TICK, NO_TICK) == 0
+    assert thermal_rate(spec(THERMO, 2), 280) == 280
+    assert thermal_rate(spec(THERMO, 2), NO_TICK) == 0
+    assert !pos(0, 0, 0, 0).within_orb(pos(1, 0, 0, 0))
+    assert !pos(0, -2147483647, 0, 0).within_orb(pos(0, 2147483647, 0, 0))
+    for side in 0u8..6u8 {
+        let p = pos(-1, -16, 90, 15)
+        assert p.neighbor(side).neighbor(side ^ 1u8) == p
+    }
+}
+
+test "closed fuel intervals conserve every FE at empty and full boundaries" {
+    for grade in 0u8..7u8 {
+        let s = spec(FURNATOR, grade)
+        for current in [0u64, 1, s.capacity() - 3, s.capacity(), s.capacity() + 1] {
+            for ticks in [0u64, 1, 2, 39, 40, 241, 2400, NO_TICK] {
+                for price in [0u64, 3000, 48000, 120030, 64424509410] {
+                    let b = burn_for(s, current, 27, 30, price, 64, ticks)
+                    assert b.fe >= current && b.fe <= std.num.max(current, s.capacity())
+                    assert b.credit + b.fe == current + 27 + price * b.used
+                    assert b.used <= 64
+                    if ticks == 0 || current >= s.capacity() { assert b.fe == current && b.used == 0 }
+                }
+            }
+        }
+    }
+    let first = burn_for(spec(FURNATOR, 6), 0, 0, 0, 48000, 1, 1)
+    assert first.fe == 40000 && first.credit == 8000 && first.used == 1
+    let last = burn_for(spec(FURNATOR, 6), first.fe, first.credit, first.size, 0, 0, 1)
+    assert last.fe == 48000 && last.credit == 0
+}
+
+test "closed interval matches stepwise combustion across fuel and buffer boundaries" {
+    for grade in 0u8..7u8 {
+        let s = spec(FURNATOR, grade)
+        for price in [1500u64, 3000, 48000, 120030, 600000] {
+            let single = Burn { fe: 3, credit: 17, size: 100, used: 0 }
+            let left = 63u64
+            for t in 1u64..2002u64 {
+                single = burn_for(s, single.fe, single.credit, single.size, price, left, 1)
+                left -= single.used
+                let batch = burn_for(s, 3, 17, 100, price, 63, t)
+                assert batch.fe == single.fe && batch.size == single.size && batch.credit == single.credit
+                assert 63 - batch.used == left
+            }
+        }
+    }
+    let n = spec(FURNATOR, 6)
+    assert burn_for(n, 0, 0, 0, 48000, 2, 2).fe == 48000
+    assert burn_for(n, 0, 0, 0, 3000, 64, 1).fe == 3000
+}
+
+test "daylight and weather threshold, redstone and six independent port settings" {
+    for day in [0i64, 12522, 23478, 23999, 24000] {
+        assert sunlight(day, 0.0, 0.0, true) == 100
+        assert sunlight(day, 1.0, 0.0, true) == 80
+        assert sunlight(day, 1.0, 1.0, true) == 0
+        assert sunlight(day, 0.0, 0.0, false) == 0
+    }
+    assert sunlight(12523, 0.0, 0.0, true) == 0 && sunlight(23477, 0.0, 0.0, true) == 0
+    let panel = side_mask(spec(SOLAR, 0), 0)
+    for dir in 0u8..6u8 {
+        assert side_code(panel, dir) == (if dir == 0 { 1u8 } else { 3u8 })
+        let rod = side_mask(spec(ROD, 0), dir)
+        assert side_code(rod, dir) == 0 && side_code(rod, dir ^ 1) == 3
+        let mask = rod
+        for _ in 0u8..4u8 { mask = cycle_side(mask, dir) }
+        assert mask == rod
+    }
+    let cell = spec(CELL, 0)
+    assert !accepted(cell, 0, cell, 0) && accepted(cell, 1, cell, 0) && accepted(cell, 0, cell, 2)
+    assert !accepted(cell, 2, spec(ROD, 1), 0) && accepted(cell, 0, spec(ROD, 1), 0)
+    assert !accepted(spec(ROD, 0), 1, cell, 2)
+    assert enabled(0, false) && enabled(0, true) && enabled(1, true) && enabled(2, false)
+    assert !enabled(1, false) && !enabled(2, true) && !enabled(3, false)
+}

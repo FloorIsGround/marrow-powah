@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " Q ",
+    "CDC",
+    " U "
+  ],
+  "key": {
+    "C": "powah:capacitor_niotic",
+    "D": "powah:dielectric_casing",
+    "Q": "minecraft:quartz_block",
+    "U": "powah:energizing_rod_blazing"
+  },
+  "result": {
+    "id": "powah:energizing_rod_niotic",
+    "count": 1
+  }
+}

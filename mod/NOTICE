@@ -1,0 +1,43 @@
+Powah! for Marrow 0.1.0
+SPDX-License-Identifier: LGPL-3.0-only
+
+Copyright © 2026 FloorIsGround and Powah! for Marrow contributors.
+Original Powah! © owmii, Technici4n, shartte and contributors.
+Original textures © their respective creators, including Cyn and
+SammySemicolon. All rights under their applicable license are preserved.
+
+This independent community port is based on the behavior and selected
+artwork of Powah! (Rearchitected) 7.0.4-alpha for NeoForge 26.1.2.
+https://www.curseforge.com/minecraft/mc-mods/powah-rearchitected/files/8025339
+https://github.com/Technici4n/Powah/tree/2adc2e31404c55911e08acbf5a9c4de8052c997a
+
+Changes dated 2026-12-30
+FloorIsGround and contributors wrote a new Blood implementation for Marrow,
+including machine behavior, game integration, models, recipes and menus.
+Selected original texture files and accompanying animation metadata retain
+their original paths and bytes. No upstream executable, Java implementation,
+bundled library, logo or guide screenshot is distributed here.
+
+This work is free software under the GNU Lesser General Public License,
+version 3 only. You may modify it and redistribute it under those terms.
+There is no warranty, including for merchantability or fitness for a
+particular purpose. See LICENSE and LICENSE-GPL for the complete terms.
+The textures were taken from the published 7.0.4-alpha distribution.
+Modrinth specifies LGPL-3.0-only. CurseForge links the standard LGPLv3.
+https://modrinth.com/mod/powah/version/bymXTkIP
+https://api.modrinth.com/v2/project/KZO4S4DO
+https://www.curseforge.com/minecraft/mc-mods/powah-rearchitected/license
+
+The source repository's LICENSE at the corresponding revision has wording
+differences from the standard text in sections 0 and 2. See
+https://github.com/Technici4n/Powah/blob/2adc2e31404c55911e08acbf5a9c4de8052c997a/LICENSE
+We distribute the standard license texts referenced by the published mod.
+
+Editable sources, artwork inventory, build and installation instructions
+are in the corresponding version of the source repository.
+https://github.com/FloorIsGround/marrow-powah
+The .marrow and companion asset archives are ordinary ZIP files. To modify
+or replace the mod, extract both into the same empty directory, edit the
+Blood sources or resources, remove content.mcnt and run marrow pack again
+with Marrow 0.3.26 and Blood 0.0.26. Rebuild the pack with marrow fuse.
+This project is independent of the original developers, Mojang and Microsoft.

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PBP",
+    "BRB",
+    "PBP"
+  ],
+  "key": {
+    "B": "powah:capacitor_basic",
+    "P": "powah:dielectric_paste",
+    "R": "minecraft:redstone_block"
+  },
+  "result": {
+    "id": "powah:battery_starter",
+    "count": 1
+  }
+}

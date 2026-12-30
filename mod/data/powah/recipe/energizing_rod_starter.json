@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " Q ",
+    "CDC",
+    " U "
+  ],
+  "key": {
+    "C": "powah:capacitor_basic_tiny",
+    "D": "powah:dielectric_casing",
+    "Q": "minecraft:quartz",
+    "U": "powah:dielectric_rod"
+  },
+  "result": {
+    "id": "powah:energizing_rod_starter",
+    "count": 1
+  }
+}

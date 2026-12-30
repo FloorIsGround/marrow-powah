@@ -1,0 +1,45 @@
+namespace powah
+
+priv fn info(text: str, color: u32) needs { marrow.Ui } {
+    let _ = marrow.Ui.tooltip_add_line(text, color, 0)
+}
+
+pub fn on_item_tooltip() needs { marrow.Ui, marrow.WorldRead } {
+    let .Some(t) = marrow.Ui.tooltip_context() else { return }
+    if t.kind != marrow.TOOLTIP_KIND_LINES || (t.flags & marrow.TOOLTIP_FLAG_HIDE_TOOLTIP) != 0 { return }
+    let pale = 0xAAAAAAFFu32
+    let red = 0xFF7773FFu32
+    if battery_tier(t.item_hash) is .Some(tier) {
+        let .Some(a) = read_item(handle(t.item_hash, 1, t.meta_id)) else { return }
+        let .Some(fe) = a.fe() else { return }
+        info(power_text(fe, spec(CELL, tier).capacity()), red)
+        let active = a.charging()
+        info(if active { "Charging enabled" } else { "Charging disabled" }, if active { 0x55FF55FFu32 } else { pale })
+        info("Sneak-use to toggle charging", pale)
+        return
+    }
+    if t.item_hash == prim.id_hash_full("powah:wrench") {
+        info("Use on a cable to toggle a side", pale)
+        info("Sneak-use to dismantle a machine", pale)
+        return
+    }
+    let .Some(s) = identify(t.item_hash) else { return }
+    if s.kind == ORB {
+        info("Use an item to add it to the orb", pale)
+        info("Use an empty hand to take it back", pale)
+        return
+    }
+    if s.kind == CABLE { info("${exact(s.rate())} FE/t per connection", red); return }
+    let u = unit(pos(0, 0, 64, 0), s, 0)
+    if t.meta_id != 0 {
+        if read_item(handle(t.item_hash, 1, t.meta_id)) is .Some(a) { let _ = unpack_machine(mut u, a) }
+    }
+    info(power_text(u.charge, s.capacity()), red)
+    if s.generator() { info("Base generation  ${exact(s.output())} FE/t", pale) }
+    info("Transfer  ${exact(s.rate())} FE/t", pale)
+    if u.fluid != 0 {
+        if s.kind == MAGMATOR { info("Lava  ${exact(u.fluid)} mB", 0xFFAA55FF) }
+        else { info("Water  ${exact(u.fluid)} mB", 0x74AEFFFF) }
+    }
+    if u.credit != 0 { info("Fuel remaining  ${exact(u.credit)} FE", pale) }
+}

@@ -1,0 +1,80 @@
+namespace powah
+
+@derive(Copy, Eq)
+pub struct Infusion {
+    pub cost: u64
+    pub result: u64
+    pub number: u64
+}
+
+priv fn recipe(cost: u64, result: str, amount: u64) -> Option<Infusion> {
+    .Some(Infusion { cost, result: content.id_hash(NS, result), number: amount })
+}
+
+// Each occupied input position holds one item. Match exact multisets,
+// including repeated ingredients and empty spaces, in any insertion order.
+pub fn infusion(u: Unit) -> Option<Infusion> {
+    if u.s.kind != ORB || u.slots[0].count != 0 { return .None }
+    let first = 0u64
+    let count = 0u8
+    let iron = 0u8
+    let gold = 0u8
+    let powder = 0u8
+    let ice = 0u8
+    let star = 0u8
+    let red = 0u8
+    let blazing = 0u8
+    let eye = 0u8
+    let casing = 0u8
+    let tiny = 0u8
+    for slot in 1u64..7u64 {
+        let id = u.slots[slot].id
+        if id == 0 { continue }
+        if u.slots[slot].count != 1 { return .None }
+        count += 1
+        first = id
+        if id == prim.id_hash_full("minecraft:iron_ingot") { iron += 1 }
+        if id == prim.id_hash_full("minecraft:gold_ingot") { gold += 1 }
+        if id == prim.id_hash_full("minecraft:blaze_powder") { powder += 1 }
+        if id == prim.id_hash_full("minecraft:blue_ice") { ice += 1 }
+        if id == prim.id_hash_full("minecraft:nether_star") { star += 1 }
+        if id == prim.id_hash_full("minecraft:redstone_block") { red += 1 }
+        if id == prim.id_hash_full("powah:blazing_crystal_block") { blazing += 1 }
+        if id == prim.id_hash_full("minecraft:ender_eye") { eye += 1 }
+        if id == prim.id_hash_full("powah:dielectric_casing") { casing += 1 }
+        if id == prim.id_hash_full("powah:capacitor_basic_tiny") { tiny += 1 }
+    }
+    if count == 1 {
+        if first == prim.id_hash_full("minecraft:diamond") { return recipe(300000, "crystal_niotic", 1) }
+        if first == prim.id_hash_full("minecraft:emerald") { return recipe(1000000, "crystal_spirited", 1) }
+        if first == prim.id_hash_full("minecraft:blaze_rod") { return recipe(120000, "crystal_blazing", 1) }
+        if first == prim.id_hash_full("powah:uraninite_raw") { return recipe(2000, "uraninite", 2) }
+        if first == prim.id_hash_full("powah:uraninite_ore_poor")
+            || first == prim.id_hash_full("powah:deepslate_uraninite_ore_poor") { return recipe(25000, "uraninite", 3) }
+        if first == prim.id_hash_full("powah:uraninite_ore")
+            || first == prim.id_hash_full("powah:deepslate_uraninite_ore") { return recipe(50000, "uraninite", 5) }
+        if first == prim.id_hash_full("powah:uraninite_ore_dense")
+            || first == prim.id_hash_full("powah:deepslate_uraninite_ore_dense") { return recipe(100000, "uraninite", 10) }
+    }
+    if count == 2 && iron == 1 && gold == 1 { return recipe(10000, "steel_energized", 2) }
+    if count == 2 && ice == 2 { return recipe(10000, "dry_ice", 1) }
+    if count == 4 && powder == 4 { return recipe(120000, "crystal_blazing", 1) }
+    if count == 4 && star == 1 && red == 2 && blazing == 1 { return recipe(20000000, "crystal_nitro", 16) }
+    if count == 3 && eye == 1 && casing == 1 && tiny == 1 { return recipe(50000, "ender_core", 1) }
+    .None
+}
+
+pub fn Unit.energize(mut u: Unit, available: u64) -> u64 {
+    if available == 0 || !u.active { return 0 }
+    let .Some(plan) = infusion(u) else { return 0 }
+    if u.credit >= plan.cost { return 0 }
+    let take = std.num.min(available, plan.cost - u.credit)
+    u.piece = plan.cost
+    u.credit += take
+    if u.credit == plan.cost {
+        for i in 1u64..7u64 { u.slots[i] = empty(); u.inputs[i] = plain_input(0) }
+        u.put(0, item(plan.result, plan.number), plain_input(0))
+    }
+    u.changed()
+    take
+}

@@ -1,0 +1,76 @@
+namespace powah
+
+priv fn beam(start: [f32; 3], end: [f32; 3], width: f32, rgba: u32) -> marrow.BeamSegment {
+    let color = marrow.pack_rgba_le(rgba)
+    marrow.BeamSegment { rel_start: start, rel_end: end, width, glow_or_dash: 0.0,
+        rgba_start: color, rgba_end: color, uv_flags: [marrow.BEAM_WORLD_WIDTH, 0u16, 0u16, 0u16] }
+}
+
+pub fn visible_effect(p: Pos, kind: u8) -> bool needs { marrow.WorldRead } {
+    if !p.available() { return false }
+    let state = marrow.WorldRead.get_block(p.dim, p.x, p.y, p.z)
+    let .Some(block) = block_id(state) else { return false }
+    let .Some(s) = identify(block) else { return false }
+    s.kind == kind
+}
+
+priv fn Effect.beams(fx: Effect, cam: marrow.CameraPose, mut batch: Vec<marrow.BeamSegment>) {
+    let p = fx.p
+    let q = p.neighbor(fx.mount ^ 1)
+    let from = [
+        (p.x.to_f64() + 0.5 - cam.x + 0.32 * (q.x - p.x).to_f64()).to_f32(),
+        (p.y.to_f64() + 0.5 - cam.y + 0.32 * (q.y - p.y).to_f64()).to_f32(),
+        (p.z.to_f64() + 0.5 - cam.z + 0.32 * (q.z - p.z).to_f64()).to_f32(),
+    ]
+    let to = [(fx.to.x.to_f64() + 0.5 - cam.x).to_f32(), (fx.to.y.to_f64() + 0.64 - cam.y).to_f32(),
+        (fx.to.z.to_f64() + 0.5 - cam.z).to_f32()]
+    let color = if fx.tier == 6 { 0xDF1818FFu32 } else { tint(fx.tier) }
+    batch.push(beam(from, to, 0.082, (color & 0xFFFFFF00) | 0x78))
+    batch.push(beam(from, to, 0.028, 0xFFF8EACC))
+}
+
+priv fn Effect.items(fx: Effect, angle: f64, mut batch: Vec<marrow.WorldItemInstance>) {
+    let radius = if fx.count > 1 { 0.16f64 } else { 0.0f64 }
+    let size = if fx.count > 1 { 0.23f32 } else if fx.result { 0.40f32 } else { 0.36f32 }
+    let rotation = [0.0f32, std.f64.sin(angle * 0.5).to_f32(), 0.0f32, std.f64.cos(angle * 0.5).to_f32()]
+    for i in 0u64..fx.count.to_u64() {
+        let phase = angle + (6.283185307179586 * i.to_f64() / fx.count.to_f64())
+        let at = [fx.p.x.to_f64() + 0.5 + radius * std.f64.cos(phase),
+            fx.p.y.to_f64() + 0.64 + 0.028 * std.f64.sin(phase * 3.0),
+            fx.p.z.to_f64() + 0.5 + radius * std.f64.sin(phase)]
+        batch.push(marrow.WorldItemInstance {
+            item_hash: fx.ids[i], meta_id: 0, display_ctx: marrow.ITEM_DISPLAY_NONE, space: marrow.WORLD_ITEM_SPACE_WORLD,
+            block_light: 15, sky_light: 15, pos: at, quat: rotation, scale: [size; 3], flags: 0, pad: 0,
+        })
+    }
+}
+
+pub fn Client.render(c: Client) -> u32 needs { marrow.Gpu, marrow.WorldRead } {
+    if c.effects.is_empty() { return 0 }
+    let cam = marrow.Gpu.camera_pose()
+    if !std.f64.is_finite(cam.x) || !std.f64.is_finite(cam.y) || !std.f64.is_finite(cam.z)
+        || !std.f32.is_finite(cam.partial_tick) { return 0 }
+    let angle = (c.angle.to_f64() + cam.partial_tick.to_f64()) * 0.039269908169872414
+    let beams: Vec<marrow.BeamSegment> = []
+    let items: Vec<marrow.WorldItemInstance> = []
+    for index in 0u64..c.effects.len() {
+        let fx = c.effects[index]
+        if fx.life == 0 || fx.p.dim != cam.dim { continue }
+        let dx = fx.p.x.to_f64() + 0.5 - cam.x
+        let dy = fx.p.y.to_f64() + 0.5 - cam.y
+        let dz = fx.p.z.to_f64() + 0.5 - cam.z
+        if dx * dx + dy * dy + dz * dz > 2304.0 || !visible_effect(fx.p, fx.kind) { continue }
+        if fx.kind == ROD && visible_effect(fx.to, ORB) { fx.beams(cam, mut beams) }
+        else if fx.kind == ORB { fx.items(angle, mut items) }
+    }
+    if !beams.is_empty() { marrow.Gpu.beam_draw(beams.view_of(), true) }
+    let drawn = if items.is_empty() { 0u32 } else { marrow.Gpu.world_item_draw(items.view_of()) }
+    drawn + beams.len().to_u32()
+}
+
+pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    let .Ready { lease } = marrow.state_try_claim_client<Client>() else { return 0 }
+    let count = lease.value.render()
+    marrow.state_release(move lease)
+    count
+}

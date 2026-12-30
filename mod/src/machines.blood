@@ -1,0 +1,105 @@
+namespace powah
+
+// Probe direct weak power and one step of relayed strong power. A missing
+// mirrored face is unknown, so neither redstone-controlled mode may run on
+// a guess. Avoid long-lived redstone samplers and chunk tickets.
+pub fn signal_at(p: Pos) -> Option<bool> needs { marrow.WorldRead } {
+    let coords = [0u64; 6]
+    for face in 0u8..6u8 {
+        let q = p.neighbor(face)
+        if !q.available() { return .None }
+        coords[face.to_u64()] = marrow.rwe_pack_pos(q.x, q.y, q.z)
+    }
+    let state = [0u8; 48]
+    if marrow.WorldRead.redstone_wire_probe_batch(p.dim, coords, mut state) != 6 { return .None }
+    let missing = false
+    for face in 0u8..6u8 {
+        let q = p.neighbor(face)
+        let .Some(cell) = marrow.decode_redstone_cell(state, face.to_u64() * 8) else { return .None }
+        let (outward, _) = marrow.WorldRead.redstone_signal(q.dim, q.x, q.y, q.z, face ^ 1)
+        if outward != 0 { return .Some(true) }
+        if (cell.flags & marrow.RWE_CELL_CONDUCTOR) == 0 { continue }
+        for relay in 0u8..6u8 {
+            if relay == (face ^ 1) { continue }
+            let near = q.neighbor(relay)
+            if !near.available() { missing = true; continue }
+            let (_, direct) = marrow.WorldRead.redstone_signal(p.dim, near.x, near.y, near.z, relay ^ 1)
+            if direct > 0 { return .Some(true) }
+        }
+    }
+    if missing { .None } else { .Some(false) }
+}
+
+pub fn heat_id(id: u64) -> u64 {
+    if id == prim.id_hash_full("minecraft:lava") { return 100 }
+    if id == prim.id_hash_full("minecraft:magma_block") { return 80 }
+    if id == prim.id_hash_full("powah:blazing_crystal_block") { return 280 }
+    0
+}
+
+pub fn heat_at(p: Pos) -> u64 needs { marrow.WorldRead } {
+    let .Some(state) = p.neighbor(0).state() else { return 0 }
+    let .Some(id) = block_id(state) else { return 0 }
+    heat_id(id)
+}
+
+pub fn sky_at(p: Pos) -> u64 needs { marrow.WorldRead } {
+    if p.dim != 0 { return 0 }
+    let .Some(w) = marrow.WorldRead.world_info(p.dim) else { return 0 }
+    let q = p.neighbor(1)
+    if q.y >= w.min_y + w.height { return sunlight(w.day_time, w.rain, w.thunder, true) }
+    if !q.available() { return 0 }
+    let (_, sky) = marrow.WorldRead.light_at(q.dim, q.x, q.y, q.z)
+    sunlight(w.day_time, w.rain, w.thunder, sky == 15 && marrow.WorldRead.sees_sky(q.dim, q.x, q.y, q.z))
+}
+
+pub fn Unit.generate(mut u: Unit) needs { marrow.WorldRead } {
+    let before = u.output
+    let permitted = u.signal == 0 || (if signal_at(u.p) is .Some(powered) { enabled(u.signal, powered) } else { false })
+    if permitted != u.active { u.active = permitted; u.changed() }
+    u.output = 0
+    if u.active {
+        match u.s.kind {
+            FURNATOR => u.combust(1),
+            MAGMATOR => u.lava(),
+            SOLAR => u.ambient(sky_at(u.p)),
+            THERMO => u.ambient(heat_at(u.p)),
+            _ => {},
+        }
+    }
+    u.running = u.output != 0
+    if u.output != before { u.changed() }
+}
+
+pub fn Grid.advance(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if !g.ready || g.stopped || g.now >= NO_TICK - 1000 { return }
+    g.now += 1
+    if !g.timeline.probed && g.timeline.enabled { let _ = g.confirm_clock() }
+    if g.sleepers.len() > 0 && g.now >= g.timeline.due { g.settle_sleepers() }
+    g.portable_power()
+    if g.rebuild { return }
+    for n in 0u64..g.awake.len() {
+        let i = g.awake[n]
+        let before = g.members[i].revision
+        g.members[i].generate()
+        if before != g.members[i].revision { g.dirty = true }
+    }
+    if (g.now & 1) == 0 { g.export_power() }
+    g.distribute()
+    if (g.now & 1) == 1 { g.export_power() }
+    for n in 0u64..g.awake.len() {
+        let i = g.awake[n]
+        let before = g.members[i].revision
+        if g.members[i].s.kind == ROD {
+            let paid = g.energize(i)
+            g.members[i].running = paid > 0
+            g.members[i].output = paid
+        } else if g.members[i].s.kind == HOPPER { g.charge_storage(i) }
+        else if g.members[i].slots.len() != 0 { g.members[i].charge_items() }
+        if before != g.members[i].revision { g.dirty = true }
+    }
+    for n in 0u64..g.awake.len() {
+        let i = g.awake[n]
+        g.members[i].refresh()
+    }
+}

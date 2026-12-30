@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PCP",
+    "PDP",
+    "PCP"
+  ],
+  "key": {
+    "C": "powah:capacitor_niotic",
+    "D": "powah:dielectric_casing",
+    "P": "powah:dielectric_paste"
+  },
+  "result": {
+    "id": "powah:energy_discharger_niotic",
+    "count": 1
+  }
+}

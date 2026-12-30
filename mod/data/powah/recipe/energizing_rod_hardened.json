@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " Q ",
+    "CDC",
+    " U "
+  ],
+  "key": {
+    "C": "powah:capacitor_hardened",
+    "D": "powah:dielectric_casing",
+    "Q": "minecraft:quartz_block",
+    "U": "powah:energizing_rod_basic"
+  },
+  "result": {
+    "id": "powah:energizing_rod_hardened",
+    "count": 1
+  }
+}

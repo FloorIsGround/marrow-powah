@@ -1,0 +1,132 @@
+namespace powah
+
+// This mod owns its deadlines. Sim Host 0.2.0 can certify elapsed running
+// ticks for a closed Furnator using the additive clock on service v1.
+// No elapsed-time claim is restored from disk. Replacing a provider,
+// missing a step, changing worlds or restarting ends the interval.
+@derive(Copy, Eq)
+pub struct Reading {
+    pub instance: u32
+    pub epoch: u64
+    pub total: u64
+    pub session: u64
+    pub sequence: u64
+}
+
+@derive(Copy, Eq)
+pub struct Timeline {
+    pub enabled: bool
+    pub probed: bool
+    pub noted: bool
+    pub last: Reading
+    pub due: u64
+}
+
+pub fn timeline() -> Timeline {
+    Timeline { enabled: true, probed: false, noted: false, due: 0,
+        last: Reading { instance: 0, epoch: 0, total: 0, session: 0, sequence: 0 } }
+}
+
+pub fn read_clock(status: [u8], value: [u8], tick: marrow.ServerTickState) -> Option<Reading> {
+    if status.len() != 24 || value.len() != 32 { return .None }
+    if wire.get_u32_le(status, 0) != 1 || wire.get_u32_le(value, 0) != 1 { return .None }
+    if (wire.get_u16_le(status, 10) & 0x1F) != 0x1F || wire.get_u16_le(value, 6) != 0 { return .None }
+    let flags = if tick.sprinting { 2u8 } else { 0u8 }
+    if tick.frozen && !tick.stepping && !tick.runs_normally { flags |= 1 }
+    let mounted = if tick.runs_normally { 3u8 } else { 1u8 }
+    if status[7] != flags || value[4] != flags || value[5] != mounted { return .None }
+    let point = Reading {
+        instance: wire.get_u32_le(status, 12), epoch: wire.get_u64_le(value, 8),
+        total: wire.get_u64_le(value, 16), session: wire.get_u64_le(status, 16),
+        sequence: wire.get_u64_le(value, 24),
+    }
+    if point.instance == 0 || point.epoch == 0 || point.epoch == NO_TICK || point.total == NO_TICK
+        || point.total == 0 || point.total < point.session || point.sequence == NO_TICK { return .None }
+    .Some(point)
+}
+
+pub fn Timeline.observe(mut t: Timeline, value: Option<Reading>, local: u64, running: bool) -> bool {
+    if !t.enabled { return false }
+    t.probed = true
+    t.enabled = false
+    let .Some(p) = value else { return false }
+    if p.total < p.session || local >= NO_TICK - 100 { return false }
+    // Chunk and interaction callbacks can precede our running tick.
+    if p.session != local && !(running && p.session == local + 1) { return false }
+    if t.last.instance != 0 && (p.instance != t.last.instance || p.epoch != t.last.epoch
+        || p.sequence < t.last.sequence || p.total < t.last.total
+        || p.total - p.session != t.last.total - t.last.session) { return false }
+    t.last = p
+    t.due = local + 40
+    t.enabled = true
+    true
+}
+
+priv fn provider(ts: marrow.ServerTickState) -> Option<Reading> needs { marrow.Core } {
+    let service = marrow.service_hash("blood_marrow.sim_sched_host.v1")
+    if !marrow.Core.service_exists(service) { return .None }
+    let request = [1u8, 0u8, 0u8, 0u8]
+    let status = [0u8; 24]
+    let clock = [0u8; 32]
+    if marrow.Core.service_call(service, 1, request, mut status) != 24
+        || marrow.Core.service_call(service, 6, request, mut clock) != 32 { return .None }
+    read_clock(status, clock, ts)
+}
+
+pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.WorldRead } {
+    if !g.timeline.enabled { return false }
+    let first = !g.timeline.probed
+    if marrow.WorldRead.server_tick_state() is .Some(ts) {
+        if g.timeline.observe(provider(ts), g.now, ts.runs_normally) {
+            if first { marrow.Core.log(.Info, "Powah unloaded=world-clock") }
+            return true
+        }
+    }
+    g.timeline.enabled = false
+    if first { marrow.Core.log(.Info, "Powah unloaded=paused") }
+    else { marrow.Core.log(.Warn, "Powah clock continuity lost, unloaded fuel paused") }
+    g.sleepers = Map.new<Pos, u64>()
+    false
+}
+
+pub fn Grid.park(mut g: Grid, i: u64) {
+    if !g.members[i].unattended() || !g.timeline.enabled { return }
+    let p = g.members[i].p
+    for j in 0u64..g.screens.len() { if g.screens[j].p == p { return } }
+    // Unload also runs during shutdown, often after the clock service has
+    // gone away. Recording a candidate pays nothing. Only a later running
+    // tick or reattachment can validate and spend this interval.
+    if !g.timeline.probed || g.timeline.last.instance == 0 { return }
+    if g.sleepers.len() == 0 { g.timeline.due = g.now + 40 }
+    let _ = g.sleepers.insert(p, g.now)
+}
+
+pub fn Grid.settle_closed(mut g: Grid, i: u64, returning: bool) needs { marrow.Core } {
+    let p = g.members[i].p
+    let .Some(anchor) = g.sleepers.remove(p) else { return }
+    let before = g.members[i].charge
+    if g.timeline.enabled && g.now < NO_TICK && anchor <= g.now
+        && g.timeline.last.session >= g.now && g.members[i].unattended() {
+        g.members[i].combust(g.now - anchor)
+        if g.members[i].charge != before {
+            g.dirty = true
+            if !g.timeline.noted {
+                marrow.Core.log(.Info, "Powah settled unloaded Furnator")
+                g.timeline.noted = true
+            }
+        }
+    }
+    if !returning && g.members[i].unattended() && g.timeline.enabled { let _ = g.sleepers.insert(p, g.now) }
+}
+
+pub fn Grid.settle_sleepers(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
+    if g.sleepers.len() == 0 { return }
+    let positions = g.sleepers.keys()
+    let elapsed = for p in positions {
+        if (g.sleepers.lookup(p) ?? g.now) < g.now { break true }
+    } else { false }
+    if !elapsed || !g.confirm_clock() { return }
+    for p in positions {
+        if g.index.lookup(p) is .Some(i) { g.settle_closed(i, false) }
+    }
+}

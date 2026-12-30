@@ -1,0 +1,13 @@
+{
+  "add_features": [
+    {
+      "biomes": "#minecraft:is_overworld",
+      "step": "underground_ores",
+      "features": [
+        "powah:uraninite_ore_poor",
+        "powah:uraninite_ore",
+        "powah:uraninite_ore_dense"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+namespace powah
+
+pub fn sample(s: Spec) -> Unit {
+    let u = unit(pos(0, -11, 68, 32), s, 0)
+    u.loaded = true
+    u
+}
+
+test "partial fuel, remaining fuel item and a physical bucket all survive pauses" {
+    let u = sample(spec(FURNATOR, 0))
+    let bucket = prim.id_hash_full("minecraft:bucket")
+    u.put(1, item(prim.id_hash_full("minecraft:lava_bucket"), 1),
+        Input { maximum: 1, fuel: 600000, rest: bucket, cap: 0 })
+    u.charge = 19990
+    u.combust(1)
+    assert u.charge == 20000 && u.credit == 599990 && u.slots[1].id == bucket
+    u.combust(NO_TICK)
+    assert u.credit == 599990 && u.slots[1].count == 1
+    u.charge = 0
+    u.withdraw(1, 1)
+    u.combust(3)
+    assert u.charge == 60 && u.credit == 599930
+}
+
+test "charging both cell slots cannot duplicate a single FE and dischargers honor a shared budget" {
+    let c = sample(spec(CELL, 0))
+    c.charge = 1053
+    for i in 0u64..2u64 {
+        c.put(i, item(battery(0), 1), Input { maximum: 1, fuel: 0, rest: 0, cap: 1000000 })
+    }
+    c.charge_items()
+    assert c.charge == 0 && c.slots[0].fe() == .Some(1000) && c.slots[1].fe() == .Some(53)
+    c.charge_items()
+    assert c.slots[1].fe() == .Some(53)
+    let d = sample(spec(DISCHARGER, 0))
+    for i in 0u64..2u64 {
+        let slot = std.mem.replace<Stack>(mut c.slots[i], empty())
+        d.put(i, move slot, c.inputs[i])
+    }
+    d.charge_items()
+    assert d.charge == 1000 && d.slots[0].fe() == .Some(0) && d.slots[1].fe() == .Some(53)
+    d.charge_items()
+    assert d.charge == 1053 && d.slots[1].fe() == .Some(0)
+}
+
+test "liquid rates match first bucket conditioning and one water unit per forty active ticks" {
+    let m = sample(spec(MAGMATOR, 6))
+    m.fluid = 1000
+    m.lava()
+    assert m.fluid == 900 && m.charge == 0
+    for _ in 0u64..10u64 { m.lava() }
+    assert m.charge == 90000 && m.fluid == 0
+    m.fluid = 1000
+    for _ in 0u64..10u64 { m.lava() }
+    assert m.charge == 190000 && m.fluid == 0
+    let t = sample(spec(THERMO, 0))
+    t.fluid = 2
+    for _ in 0u64..39u64 { t.ambient(280) }
+    assert t.charge == 2184 && t.fluid == 2
+    t.ambient(0)
+    assert t.fluid == 2 && t.charge == 2184
+    t.ambient(80)
+    assert t.fluid == 1 && t.charge == 2200
+    for _ in 0u64..41u64 { t.ambient(100) }
+    assert t.charge == 3000 && t.fluid == 0
+}
+
+test "orb demands an exact multiset, clears payment on edits and never bills excess" {
+    let orb = sample(spec(ORB, 0))
+    orb.put(3, item(prim.id_hash_full("minecraft:gold_ingot"), 1), plain_input(1))
+    assert orb.energize(1000) == 0
+    orb.put(5, item(prim.id_hash_full("minecraft:iron_ingot"), 1), plain_input(1))
+    assert orb.energize(9999) == 9999
+    orb.put(6, item(prim.id_hash_full("minecraft:dirt"), 1), plain_input(1))
+    assert orb.credit == 0 && orb.energize(10000) == 0
+    orb.withdraw(6, 1)
+    assert orb.energize(9990) == 9990 && orb.energize(200000) == 10
+    assert orb.slots[0].count == 2 && orb.slots[0].id == prim.id_hash_full("powah:steel_energized")
+    assert orb.energize(NO_TICK) == 0
+    for i in 1u64..7u64 { assert orb.slots[i].id == 0 }
+    orb.withdraw(0, 2)
+    for i in 1u64..3u64 { orb.put(i, item(prim.id_hash_full("minecraft:redstone_block"), 1), plain_input(1)) }
+    orb.put(3, item(prim.id_hash_full("minecraft:nether_star"), 1), plain_input(1))
+    orb.put(4, item(prim.id_hash_full("powah:blazing_crystal_block"), 1), plain_input(1))
+    assert orb.energize(NO_TICK) == 20000000
+    assert orb.slots[0].count == 16 && orb.slots[0].id == prim.id_hash_full("powah:crystal_nitro")
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MMM",
+    "CDC",
+    "MUM"
+  ],
+  "key": {
+    "C": "powah:capacitor_hardened",
+    "D": "powah:dielectric_casing",
+    "M": "powah:steel_energized",
+    "U": "powah:magmator_basic"
+  },
+  "result": {
+    "id": "powah:magmator_hardened",
+    "count": 1
+  }
+}

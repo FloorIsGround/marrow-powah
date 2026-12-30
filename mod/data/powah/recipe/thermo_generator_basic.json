@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PMP",
+    "CDC",
+    "AUA"
+  ],
+  "key": {
+    "A": "powah:thermoelectric_plate",
+    "C": "powah:capacitor_basic",
+    "D": "powah:dielectric_casing",
+    "M": "minecraft:iron_ingot",
+    "P": "powah:dielectric_paste",
+    "U": "powah:thermo_generator_starter"
+  },
+  "result": {
+    "id": "powah:thermo_generator_basic",
+    "count": 1
+  }
+}

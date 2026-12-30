@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "AFA",
+    "FTF",
+    "AFA"
+  ],
+  "key": {
+    "A": "minecraft:blaze_powder",
+    "F": "minecraft:redstone",
+    "T": "powah:capacitor_basic_tiny"
+  },
+  "result": {
+    "id": "powah:thermoelectric_plate",
+    "count": 1
+  }
+}

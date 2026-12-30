@@ -1,0 +1,199 @@
+namespace powah
+
+priv const TEXT: u32 = 0x404040FF
+priv const GAIN: u32 = 0x1A5A2AFF
+priv const WARNING: u32 = 0x8A1F1AFF
+priv const ENERGY_RED: u32 = 0xD8201CFF
+
+@derive(Copy)
+pub struct Panel {
+    pub x: f32
+    pub y: f32
+}
+
+pub fn origin(w: f32, h: f32) -> Panel {
+    Panel { x: kit_vanilla.snap_px(w * 0.5 - 88.0), y: kit_vanilla.snap_px(h * 0.5 - 83.0) }
+}
+
+pub fn Panel.box(p: Panel, x: u32, y: u32, w: u32, h: u32) -> marrow.Rect {
+    marrow.rect(p.x + x.to_f32(), p.y + y.to_f32(), w.to_f32(), h.to_f32())
+}
+
+pub fn Panel.slot(p: Panel, s: Spec, index: u64) -> marrow.Rect {
+    let count = s.slots().to_u64()
+    if index < count {
+        if s.kind == DISCHARGER { return p.box(25 + index.to_u32() * 18, 49, 18, 18) }
+        if s.kind == CELL && index == 0 { return p.box(151, 17, 18, 18) }
+        if s.kind == FURNATOR && index == 1 { return p.box(97, 43, 18, 18) }
+        return p.box(151, 51, 18, 18)
+    }
+    let bag = (index - count).to_u32()
+    p.box(7 + (bag % 9) * 18, if bag >= 27 { 141u32 } else { 83u32 + 18 * (bag / 9) }, 18, 18)
+}
+
+priv fn tile(r: marrow.Rect, color: u32) needs { marrow.Ui } {
+    marrow.Ui.surface(r, marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT, rgba0: color, rgba1: 0, radius_px: 0, border_half_px: 0,
+        uv: (0, 0, 0, 0), aux: (0, 0, 0, 0), flags: 0,
+    })
+}
+
+priv fn Panel.label(p: Panel, id: str, text: str, x: u32, y: u32, color: u32) needs { marrow.Ui } {
+    kit_vanilla.mc_label_styled_sdk(id, text, p.x + x.to_f32(), p.y + y.to_f32(), 1.0, color, false)
+}
+
+priv fn bolt(r: marrow.Rect) needs { marrow.Ui } {
+    let ink = 0x777777FFu32
+    for row in 0u32..10u32 {
+        let dx = if row < 5 { 9u32 - row / 2 } else { 10u32 - (row - 5) / 2 }
+        let width = if row == 4 || row == 5 { 6.0f32 } else { 3.0f32 }
+        let x = if row == 4 || row == 5 { 6u32 } else { dx - 1 }
+        tile(marrow.rect(r.x + x.to_f32(), r.y + row.to_f32() + 4.0, width, 1.0), ink)
+    }
+}
+
+priv fn ratio(held: u64, cap: u64) -> f32 {
+    if cap == 0 { return 0.0 }
+    std.num.min(held, cap).to_f32() / cap.to_f32()
+}
+
+priv fn Panel.settings(p: Panel, mut c: Client, th: kit_vanilla.VanillaTheme) needs { marrow.Ui, marrow.Net } {
+    for face in 0u8..6u8 {
+        let r = p.box(7 + (face.to_u32() % 3) * 42, 18 + (face.to_u32() / 3) * 19, 40, 17)
+        let code = match face { 0 => "D", 1 => "U", 2 => "N", 3 => "S", 4 => "W", _ => "E" }
+        let mode = setting_text(c.d.s, side_code(c.d.sides, face))
+        let enabled_side = c.d.s.kind != SOLAR || face == 0
+        if kit_vanilla.mc_button_sdk(th, "powah.face.$face", "$code $mode", enabled_side, r) {
+            c.send(intent(TOGGLE_SIDE, MISS, face))
+        }
+        if marrow.Ui.hit_test(r) {
+            let how = if !enabled_side { "Bottom output only" } else { "Click to cycle" }
+            kit_vanilla.mc_tooltip_sdk("powah.side.tip", side_title(face), [how])
+        }
+    }
+    if c.d.s.kind != CABLE {
+        let new_mode = kit_vanilla.mc_redstone_button_sdk(th, "powah.redstone", c.d.signal, p.x + 142.0, p.y + 21.0)
+        p.label("powah.mode", mode_name(c.d.signal), 136, 45, TEXT)
+        if new_mode != c.d.signal { c.send(intent(TOGGLE_SIGNAL, MISS, 0)) }
+    }
+    let hint = if c.d.s.kind == CABLE { "${compact(c.d.s.rate())} FE/t per connection" } else { "Energy sides" }
+    p.label("powah.sides", hint, 8, 59, TEXT)
+}
+
+priv fn Panel.source(p: Panel, d: Display, th: kit_vanilla.VanillaTheme, tips: bool) needs { marrow.Ui } {
+    let s = d.s
+    let cap = s.capacity()
+    let title = if tips { "Energy" } else { "" }
+    let detail = if tips { power_text(d.charge, cap) } else { "" }
+    kit_vanilla.mc_gauge_sdk(th, "powah.energy", title, detail, ratio(d.charge, cap), ENERGY_RED, .Plain, p.box(7, 17, 14, 52))
+    let rate = if d.output == 0 { "0 FE/t" } else { "+${compact(d.output)} FE/t" }
+    p.label("powah.rate", rate, 28, 22, if d.output != 0 { GAIN } else { TEXT })
+    p.label("powah.status", status(d), 28, 33, if d.output != 0 || d.charge >= cap { TEXT } else { WARNING })
+    if s.kind == FURNATOR {
+        kit_vanilla.mc_burn_flame_sdk("powah.flame", ratio(d.credit, d.piece), p.x + 99.0, p.y + 27.0)
+        if tips && marrow.Ui.hit_test(p.box(99, 27, 14, 14)) {
+            let ticks = (d.credit + s.output() - 1) / s.output()
+            kit_vanilla.mc_tooltip_sdk("powah.flame.tip", "Fuel remaining", ["${exact(d.credit)} FE", "${exact(ticks)} ticks"])
+        }
+    }
+    if s.liquid() != 0 {
+        let label = if s.kind == MAGMATOR { "Lava" } else { "Water" }
+        let dye = if s.kind == MAGMATOR { 0xE8590CFFu32 } else { 0x3B82F6FFu32 }
+        let tank = p.box(129, 17, 18, 52)
+        if tips { kit_vanilla.mc_tank_gauge_sdk(th, "powah.tank", label, d.fluid.to_i64(), MAX_TANK.to_i64(), dye, true, tank) }
+        else { kit_vanilla.mc_gauge_sdk(th, "powah.tank", "", "", ratio(d.fluid, MAX_TANK), dye, .Fluid, tank) }
+    }
+    if s.kind == THERMO || s.kind == SOLAR {
+        let heat = s.kind == THERMO
+        let label = if heat { "Heat" } else { "Light" }
+        let color = if heat { 0xF97316FFu32 } else { 0xF2C14EFFu32 }
+        let bar = p.box(56, 50, 60, 8)
+        p.label("powah.effect", label, 28, 50, TEXT)
+        kit_vanilla.mc_progress_bar_sdk(th, "powah.ambient", ratio(d.factor, if heat { 280u64 } else { 100u64 }), color, false, bar)
+        if tips && marrow.Ui.hit_test(bar) {
+            kit_vanilla.mc_tooltip_sdk("powah.ambient.tip", label, ["${d.factor}% of base production"])
+        }
+    }
+}
+
+priv fn Panel.reservoir(p: Panel, d: Display, th: kit_vanilla.VanillaTheme, tips: bool) needs { marrow.Ui } {
+    let cap = d.s.capacity()
+    let wide = d.s.kind != CELL
+    let short = d.s.kind == DISCHARGER
+    let r = p.box(7, 17, if wide { 162u32 } else { 140u32 }, if short { 24u32 } else { 30u32 })
+    kit_vanilla.mc_progress_bar_sdk(th, "powah.energy", ratio(d.charge, cap), ENERGY_RED, false, r)
+    if tips && marrow.Ui.hit_test(r) {
+        kit_vanilla.mc_tooltip_sdk("powah.energy.tip", "Energy", [power_text(d.charge, cap), "${exact(d.s.rate())} FE/t per face"])
+    }
+    if short { return }
+    p.label("powah.stored", "${compact(d.charge)} / ${compact(cap)} FE", 8, 51, TEXT)
+    let detail = if !d.active { "Paused" } else { "${compact(d.s.rate())} FE/t per face" }
+    p.label("powah.limit", detail, 8, 61, if d.active { TEXT } else { WARNING })
+}
+
+priv fn Panel.inventory(p: Panel, mut c: Client, th: kit_vanilla.VanillaTheme, tips: bool)
+    needs { marrow.Ui, marrow.WorldRead, marrow.Input, marrow.Net } {
+    let s = c.d.s
+    let n = c.d.slots.len()
+    let (mx, my) = marrow.Input.mouse_pos()
+    for i in 0u64..n + 36 {
+        if c.settings && i < n { continue }
+        let r = p.slot(s, i)
+        let h = if i < n { c.d.slots[i].preview() }
+            else { marrow.WorldRead.player_slot_get(marrow.LOCAL_PLAYER_ID, player_slot(i - n)) }
+        let vacant = marrow.stack_handle_is_empty(h)
+        let flags = if i >= n { marrow.SLOT_FLAG_PLAYER_INV } else { 0u8 }
+        if i < n && vacant && !(s.kind == FURNATOR && i == 1) {
+            marrow.Ui.nine_slice(theme.SPR_SLOT_LIGHT, r, 1.0, false, 0xFFFFFFFF)
+            bolt(r)
+            flags |= marrow.SLOT_FLAG_NO_FRAME
+        }
+        let a = kit_vanilla.mc_slot_sdk(th, "powah.slot.$i", item_view(h), flags, r)
+        if a != .None { c.press(i.to_u8(), a) }
+        if tips && marrow.Ui.hit_test(r) {
+            if !vacant {
+                let _ = marrow.Ui.tooltip_show_item(h.key.bits, h.aux_val.to_u32(), h.amount.to_u32(), mx.to_i32(), my.to_i32())
+            } else if i < n { kit_vanilla.mc_tooltip_sdk("powah.empty", slot_hint(s, i), []) }
+        }
+    }
+}
+
+pub fn Client.draw(mut c: Client) needs { marrow.Ui, marrow.Net, marrow.WorldRead, marrow.Input } {
+    if !c.d.s.valid() || c.d.nonce == 0 { return }
+    let (w, h) = marrow.Ui.viewport()
+    let p = origin(w, h)
+    let panel = p.box(0, 0, 176, 166)
+    let th = kit_vanilla.VanillaTheme.light()
+    let machine = machine_name(c.d.s.kind)
+    let tier = tier_name(c.d.s.tier)
+    let full = "$machine ($tier)"
+    let title = if marrow.Ui.measure_text(full, 0, 1.0, 0) <= 151.0 { full } else { machine }
+    tile(marrow.rect(0.0, 0.0, w, h), 0x101010BD)
+    kit_vanilla.container_panel_sdk(th, "powah.panel", title, panel)
+    tile(p.box(162, 6, 6, 7), 0x373737FF)
+    tile(p.box(163, 7, 4, 5), tint(c.d.s.tier))
+    let cursor = item_view(marrow.WorldRead.player_slot_get(marrow.LOCAL_PLAYER_ID, 41))
+    marrow.Ui.set_screen_menu_meta(0, cursor)
+    let tips = cursor.count == 0
+    if tips && marrow.Ui.hit_test(p.box(161, 5, 9, 9)) { kit_vanilla.mc_tooltip_sdk("powah.tier", tier, []) }
+    if c.settings { p.settings(mut c, th) }
+    else if c.d.s.generator() { p.source(c.d, th, tips) }
+    else { p.reservoir(c.d, th, tips) }
+    p.label("powah.inventory", "Inventory", 8, 72, TEXT)
+    if c.d.s.kind != CABLE {
+        let text = if c.settings { "Back" } else { "Sides" }
+        if kit_vanilla.mc_button_sdk(th, "powah.configure", text, tips, p.box(128, 70, 41, 12)) { c.settings = !c.settings }
+    }
+    p.inventory(mut c, th, tips)
+    if !marrow.Ui.hit_test(panel) && !tips {
+        let outside = marrow.Ui.sense("powah.outside", .Panel, "", marrow.rect(0.0, 0.0, w, h))
+        if outside.clicked || outside.right_clicked { c.send(intent(if outside.right_clicked { RIGHT } else { LEFT }, MISS, 0)) }
+    }
+}
+
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Net, marrow.WorldRead, marrow.Input } {
+    if marrow.Ui.gui_screen_id() != MENU.to_u32() { return }
+    let .Some(lease) = marrow.state_claim_client<Client>(client) else { return }
+    lease.value.draw()
+    marrow.state_release(move lease)
+}

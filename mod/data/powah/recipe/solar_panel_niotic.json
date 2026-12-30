@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "UUU",
+    "CDC",
+    "MMM"
+  ],
+  "key": {
+    "C": "powah:capacitor_niotic",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_niotic",
+    "U": "powah:solar_panel_blazing"
+  },
+  "result": {
+    "id": "powah:solar_panel_niotic",
+    "count": 1
+  }
+}

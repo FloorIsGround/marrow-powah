@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MMM",
+    "CDC",
+    "MUM"
+  ],
+  "key": {
+    "C": "powah:capacitor_niotic",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_niotic",
+    "U": "powah:magmator_blazing"
+  },
+  "result": {
+    "id": "powah:magmator_niotic",
+    "count": 1
+  }
+}

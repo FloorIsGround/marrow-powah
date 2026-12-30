@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PMP",
+    "CRC",
+    "PUP"
+  ],
+  "key": {
+    "C": "powah:capacitor_blazing",
+    "M": "powah:crystal_blazing",
+    "P": "powah:dielectric_paste",
+    "R": "minecraft:redstone_block",
+    "U": "powah:battery_hardened"
+  },
+  "result": {
+    "id": "powah:battery_blazing",
+    "count": 1
+  }
+}

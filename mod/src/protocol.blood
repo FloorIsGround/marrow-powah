@@ -1,0 +1,145 @@
+namespace powah
+
+pub const MENU: u16 = 0x5057
+pub const CHANNEL_INPUT: str = "powah:gesture_v1"
+pub const CHANNEL_DISPLAY: str = "powah:display_v1"
+pub const MAX_UI_BYTES: u64 = 65536
+pub const MAX_INPUT_BYTES: u64 = 59
+pub const MISS: u8 = 255
+pub const LEFT: u8 = 1
+pub const RIGHT: u8 = 2
+pub const QUICK: u8 = 3
+pub const NUMBER: u8 = 4
+pub const CLONE: u8 = 5
+pub const DROP: u8 = 6
+pub const ALL: u8 = 7
+pub const DRAG: u8 = 8
+pub const TOGGLE_SIGNAL: u8 = 16
+pub const TOGGLE_SIDE: u8 = 17
+
+// Input is intentionally a gesture, never an inventory or position.
+// The session is the server's menu generation. Each accepted message
+// spends exactly one ordinal, including a valid click on an empty slot.
+pub struct Intent {
+    pub kind: u8
+    pub target: u8
+    pub extra: u8
+    pub drag: Vec<u8>
+}
+
+pub fn intent(kind: u8, target: u8, extra: u8) -> Intent {
+    Intent { kind, target, extra, drag: [] }
+}
+
+pub fn Intent.allowed(a: Intent, slots: u8) -> bool {
+    if slots > 7 || (a.target != MISS && a.target >= slots + 36) { return false }
+    if a.kind != DRAG && !a.drag.is_empty() { return false }
+    match a.kind {
+        LEFT | RIGHT => a.extra == 0,
+        QUICK | CLONE | ALL => a.extra == 0 && a.target != MISS,
+        NUMBER => a.target != MISS && (a.extra < 9 || a.extra == 40),
+        DROP => a.extra <= 1,
+        TOGGLE_SIGNAL => a.target == MISS && a.extra == 0,
+        TOGGLE_SIDE => a.target == MISS && a.extra < 6,
+        DRAG => {
+            if a.extra > 2 || a.drag.len() < 2 || a.drag.len() > slots.to_u64() + 36 { return false }
+            let used = 0u64
+            for i in 0u64..a.drag.len() {
+                let slot = a.drag[i]
+                if slot >= slots + 36 || used & (1u64 << slot.to_u64()) != 0 { return false }
+                used |= 1u64 << slot.to_u64()
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+pub fn request(nonce: u32, seq: u64, a: Intent) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(16 + a.drag.len())
+    b.push_byte(1)
+    b.push_byte(a.kind)
+    b.push_byte(a.target)
+    b.push_byte(a.extra)
+    b.push_u32_le(nonce)
+    b.push_u64_le(seq)
+    b.push_bytes(a.drag.view_of())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn parse_request(src: [u8], nonce: u32, seq: u64, slots: u8) -> Option<Intent> {
+    if src.len() < 16 || src.len() > MAX_INPUT_BYTES || nonce == 0 || seq == NO_TICK
+        || src[0] != 1 || wire.get_u32_le(src, 4) != nonce || wire.get_u64_le(src, 8) != seq { return .None }
+    let a = intent(src[1], src[2], src[3])
+    for i in 16u64..src.len() { a.drag.push(src[i]) }
+    if a.allowed(slots) { .Some(move a) } else { .None }
+}
+
+pub struct Display {
+    pub nonce: u32
+    pub s: Spec
+    pub sides: u16
+    pub signal: u8
+    pub active: bool
+    pub charge: u64
+    pub credit: u64
+    pub piece: u64
+    pub fluid: u64
+    pub output: u64
+    pub factor: u64
+    pub slots: Vec<Stack>
+}
+
+pub fn display() -> Display {
+    Display { nonce: 0, s: spec(0, 0), sides: 0, signal: 0, active: false, charge: 0,
+        credit: 0, piece: 0, fluid: 0, output: 0, factor: 0, slots: [] }
+}
+
+pub fn preview_stack(mut b: std.bytes.Bytes, a: Stack) {
+    if a.data.len() <= 8192 { encode_stack(mut b, a) }
+    else { encode_stack(mut b, item(a.id, a.count)) }
+}
+
+pub fn draw_state(nonce: u32, u: Unit) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(nonce)
+    b.push_byte(u.s.kind)
+    b.push_byte(u.s.tier)
+    b.push_u16_le(u.sides)
+    b.push_byte(u.signal)
+    b.push_byte(if u.active { 1u8 } else { 0u8 })
+    b.push_u64_le(u.charge)
+    b.push_u64_le(u.credit)
+    b.push_u64_le(u.piece)
+    b.push_u64_le(u.fluid)
+    b.push_u64_le(u.output)
+    b.push_u64_le(u.factor)
+    for i in 0u64..u.slots.len() { preview_stack(mut b, u.slots[i]) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn parse_display(src: [u8]) -> Option<Display> {
+    if src.len() < 58 || src.len() > MAX_UI_BYTES { return .None }
+    let d = display()
+    d.nonce = wire.get_u32_le(src, 0)
+    d.s = spec(src[4], src[5])
+    d.sides = wire.get_u16_le(src, 6)
+    d.signal = src[8]
+    d.active = src[9] == 1
+    if d.nonce == 0 || !d.s.valid() || d.sides > 0xFFF || d.signal > 2 || src[9] > 1 { return .None }
+    d.charge = wire.get_u64_le(src, 10)
+    d.credit = wire.get_u64_le(src, 18)
+    d.piece = wire.get_u64_le(src, 26)
+    d.fluid = wire.get_u64_le(src, 34)
+    d.output = wire.get_u64_le(src, 42)
+    d.factor = wire.get_u64_le(src, 50)
+    if d.charge > d.s.capacity() || d.credit > d.piece || d.piece > 64424509410u64
+        || d.fluid > MAX_TANK || d.output > 4000000000u64 || d.factor > 10000 { return .None }
+    let offset = 58u64
+    for _ in 0u8..d.s.slots() {
+        let .Some(a) = decode_stack(src, mut offset) else { return .None }
+        d.slots.push(move a)
+    }
+    if offset != src.len() { return .None }
+    .Some(move d)
+}

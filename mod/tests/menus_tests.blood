@@ -1,0 +1,110 @@
+namespace powah
+
+test "only the next unambiguous gesture for this menu generation can change an inventory" {
+    let a = intent(QUICK, 37, 0)
+    let raw = request(18, 101, a)
+    assert parse_request(raw.view_of(), 18, 101, 2) is .Some(_)
+    assert parse_request(raw.view_of(), 19, 101, 2) is .None
+    assert parse_request(raw.view_of(), 18, 102, 2) is .None
+    assert parse_request(raw.view_of(), 18, 100, 2) is .None
+    assert parse_request(raw.view_of(), 18, 101, 1) is .None
+    for i in 0u64..16u64 { assert parse_request(raw.view_of()[0u64..i], 18, 101, 2) is .None }
+    raw.push(0)
+    assert parse_request(raw.view_of(), 18, 101, 2) is .None
+    assert !intent(TOGGLE_SIDE, MISS, 6).allowed(2) && !intent(TOGGLE_SIDE, 0, 3).allowed(2)
+    assert !intent(NUMBER, 3, 41).allowed(0) && intent(NUMBER, 3, 40).allowed(0)
+    assert !intent(QUICK, MISS, 0).allowed(2)
+    assert !intent(255, 0, 0).allowed(0)
+    let drag = intent(DRAG, 42, 1)
+    for j in 0u8..43u8 { drag.drag.push(j) }
+    assert drag.allowed(7)
+    assert parse_request(request(91, 17, drag).view_of(), 91, 17, 7) is .Some(_)
+    drag.drag[42] = 1
+    assert !drag.allowed(7)
+    drag.drag[42] = 43
+    assert !drag.allowed(7)
+}
+
+test "a machine handoff preserves bounded resources and refuses wrong devices and replays" {
+    let u = unit(pos(0, 7, 58, -23), spec(MAGMATOR, 3), 0)
+    u.charge = 32000
+    u.phase = 1
+    u.piece = 10000
+    u.credit = 7666
+    u.fluid = 2800
+    u.signal = 2
+    let assert .Some(stack) = machine_item(u)
+    let other = unit(pos(0, 20, 58, 43), spec(MAGMATOR, 3), 0)
+    assert unpack_machine(mut other, stack)
+    assert !unpack_machine(mut other, stack)
+    assert other.charge == u.charge && other.credit == 7666 && other.phase == 1 && other.fluid == 2800
+    assert other.signal == 0 && other.slots[0].id == 0 && !other.loaded
+    let wrong = unit(other.p, spec(MAGMATOR, 2), 0)
+    stack.id = wrong.block
+    assert !unpack_machine(mut wrong, stack)
+    u.fluid = 4001
+    let assert .Some(invalid) = machine_item(u)
+    other = unit(other.p, u.s, 0)
+    assert !unpack_machine(mut other, invalid)
+    assert other.charge == 0 && other.fluid == 0
+}
+
+test "display truncation, invalid kinds, overfull gauges and trailing bytes fail closed" {
+    let u = unit(pos(0, 0, 64, 0), spec(DISCHARGER, 6), 0)
+    u.charge = u.s.capacity()
+    let a = item(battery(4), 1)
+    assert a.set_energy(170564, 100000000)
+    u.put(6, move a, plain_input(1))
+    let raw = draw_state(113, u)
+    let assert .Some(model) = parse_display(raw.view_of())
+    assert model.slots.len() == 7 && model.slots[6].fe() == .Some(170564u64) && model.nonce == 113
+    for i in 0u64..raw.len() { assert parse_display(raw.view_of()[0u64..i]) is .None }
+    raw[4] = 0
+    assert parse_display(raw.view_of()) is .None
+    raw[4] = DISCHARGER
+    raw[17] = 255
+    assert parse_display(raw.view_of()) is .None
+    raw[17] = 0
+    raw.push(0)
+    assert parse_display(raw.view_of()) is .None
+}
+
+test "inventory click, right split, drag, throw, hotbar swap and clone refusal conserve distinct patches" {
+    let u = unit(pos(0, 0, 64, 0), spec(FURNATOR, 1), 0)
+    let before = [storage.SlotStack.empty(); 45]
+    let coal = prim.id_hash_full("minecraft:coal")
+    before[2] = storage.SlotStack.new(coal, 15, 64, 9)
+    before[3] = storage.SlotStack.new(coal, 1, 64, 10)
+    let m = inventory_model(13, u, before)
+    m.add_item_tag(coal, 2)
+    let initial = storage.compute_total_mass(m)
+    assert !apply_intent(mut m, intent(CLONE, 2, 0), false)
+    assert apply_intent(mut m, intent(RIGHT, 2, 0), false)
+    assert m.carried.count == 8 && m.slots[2].count == 7
+    let area = intent(DRAG, 5, 0)
+    area.drag.push(1)
+    area.drag.push(5)
+    assert apply_intent(mut m, area, false)
+    assert m.carried.is_empty() && m.slots[1].count == 4 && m.slots[5].count == 4
+    assert apply_intent(mut m, intent(NUMBER, 1, 7), false)
+    assert m.slots[36].count == 4 && m.slots[1].is_empty()
+    assert apply_intent(mut m, intent(LEFT, 5, 0), false)
+    assert apply_intent(mut m, intent(ALL, 5, 0), false)
+    assert m.carried.count == 15 && m.slots[3].count == 1 && m.slots[3].meta_id == 10
+    assert apply_intent(mut m, intent(LEFT, 4, 0), false)
+    assert apply_intent(mut m, intent(DROP, 4, 0), false)
+    assert m.dropped_items.len() == 1 && m.slots[4].count == 14
+    assert storage.mass_totals_equal(initial.view_of(), storage.compute_total_mass(m).view_of())
+}
+
+test "visible values do not change the represented capacity by rounding up" {
+    assert exact(2000000000) == "2,000,000,000" && exact(1000001) == "1,000,001"
+    assert compact(1999999) == "1.9M" && compact(999999) == "999.9K"
+    assert power_text(150, 1000000) == "150 / 1,000,000 FE"
+    let panel = origin(641.0, 361.0)
+    for grade in 0u8..TIER_COUNT {
+        let s = spec(DISCHARGER, grade)
+        let r = panel.slot(s, 42)
+        assert r.x == panel.x + 151.0 && r.y == panel.y + 141.0
+    }
+}

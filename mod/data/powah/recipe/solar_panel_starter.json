@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "UUU",
+    "CDC",
+    "MMM"
+  ],
+  "key": {
+    "C": "powah:capacitor_basic_tiny",
+    "D": "powah:dielectric_casing",
+    "M": "powah:dielectric_paste",
+    "U": "powah:photoelectric_pane"
+  },
+  "result": {
+    "id": "powah:solar_panel_starter",
+    "count": 1
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MCM",
+    "UDU",
+    "MCM"
+  ],
+  "key": {
+    "C": "powah:capacitor_blazing",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_blazing",
+    "U": "powah:energy_cell_hardened"
+  },
+  "result": {
+    "id": "powah:energy_cell_blazing",
+    "count": 1
+  }
+}

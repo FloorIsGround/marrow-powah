@@ -1,0 +1,28 @@
+namespace powah
+
+test "each machine has an item and an engine hash, each battery advertises its real FE capacity" {
+    let pack = content.ContentPackBuilder.new()
+    register_content(mut pack)
+    let bytes = content.ContentPackBuilder.finish(move pack)
+    let assert .Ok(v) = content.ContentPackView.open(bytes.view_of())
+    assert v.count(content.TBL_BLOCK) == 77 && v.count(content.TBL_ITEM) == 106
+    for kind in 1u8..11u8 {
+        for t in 0u8..TIER_COUNT {
+            let s = spec(kind, t)
+            if !s.valid() { continue }
+            let hash = content.id_hash(NS, s.path())
+            assert identify(hash) == .Some(s)
+            let assert .Some(d) = content.find_block(bytes.view_of(), hash)
+            assert d.tool_kind_mask == content.TOOL_PICKAXE
+            let assert .Some(i) = content.find_item(bytes.view_of(), hash)
+            assert i.category == content.ITEM_BLOCK_ITEM && i.tab_id == 0
+        }
+    }
+    assert identify(prim.id_hash_full("minecraft:furnace")) is .None
+    for t in 0u8..TIER_COUNT {
+        let tier = tier_id(t)
+        let id = content.id_hash(NS, "battery_$tier")
+        let assert .Some(b) = content.find_item(bytes.view_of(), id)
+        assert b.max_stack == 1 && b.energy_cap == spec(CELL, t).capacity()
+    }
+}

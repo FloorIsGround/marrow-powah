@@ -1,0 +1,197 @@
+namespace powah
+
+// The peer list is a discovery cache only. A live insertion always checks
+// the loaded target, its current owner and the requested side again.
+pub fn Jack.peer(j: Jack, p: Pos, self_slot: u32) -> Option<Peer> needs { marrow.WorldRead } {
+    let target = p.neighbor(j.face)
+    if !target.available() { return .None }
+    let v = marrow.WorldRead.port_query_neighbor(p.dim, p.x, p.y, p.z, j.face, marrow.PORT_DOMAIN_ENERGY)
+    if !v.present || v.domain != marrow.PORT_DOMAIN_ENERGY || v.owner_mod_slot.to_u32() == self_slot
+        || (v.face != prim.FACE_NONE && v.face != (j.face ^ 1)) || v.access == 0 { return .None }
+    .Some(Peer { p: target, contact: j, owner: v.owner_mod_slot })
+}
+
+pub fn Grid.connections(g: Grid, i: u64) -> u8 {
+    let mask = 0u8
+    for face in 0u8..6u8 {
+        if !g.members[i].exposed(face) { continue }
+        let q = g.members[i].p.neighbor(face)
+        let .Some(j) = g.live(q) else { continue }
+        if !g.members[j].exposed(face ^ 1) { continue }
+        if g.members[j].s.kind == CABLE && g.members[j].s.tier != g.members[i].s.tier { continue }
+        mask |= 1u8 << face
+    }
+    mask
+}
+
+priv fn Unit.show(mut u: Unit, mask: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if u.visual == mask { return }
+    let p = u.p
+    let .Some(state) = p.state() else { return }
+    if block_id(state) != .Some(u.block) { return }
+    let next = state
+    if u.s.kind == CABLE {
+        for face in 0u8..6u8 {
+            let value = if (mask & (1u8 << face)) != 0 { "true" } else { "false" }
+            let .Some(id) = marrow.WorldRead.block_state_with(next, face_name(face), value) else { return }
+            next = id
+        }
+    } else if u.s.kind == FURNATOR || u.s.kind == MAGMATOR {
+        let .Some(id) = marrow.WorldRead.block_state_with(state, "lit", if mask != 0 { "true" } else { "false" })
+            else { return }
+        next = id
+    } else { return }
+    if next != state && !marrow.WorldWrite.set_block_flags(p.dim, p.x, p.y, p.z, next, marrow.SET_BLOCK_UPDATE_CLIENTS | marrow.SET_BLOCK_KNOWN_SHAPE) {
+        return
+    }
+    u.visual = mask
+}
+
+pub fn Grid.scan(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if g.rebuild || g.stopped || g.now < g.scan_due { return }
+    g.peers.clear()
+    g.scan_due = g.now + 20
+    let slot = marrow.Core.self_mod_slot()
+    let links = Map.new<u64, u8>()
+    for at in 0u64..g.direct.len() {
+        let j = g.direct[at]
+        let .Some(peer) = j.peer(g.members[j.node].p, slot) else { continue }
+        if g.members[j.node].s.kind == CABLE {
+            let mask = links.lookup(j.node) ?? 0u8
+            let _ = links.insert(j.node, mask | (1u8 << j.face))
+        }
+        g.peers.push(peer)
+    }
+    for at in 0u64..g.awake.len() {
+        let i = g.awake[at]
+        if g.members[i].s.kind != CABLE { continue }
+        let mask = g.connections(i) | (links.lookup(i) ?? 0u8)
+        g.members[i].show(mask)
+    }
+}
+
+pub fn Allocation.truncate(mut a: Allocation, amount: u64) {
+    let left = std.num.min(amount, a.paid)
+    a.paid = left
+    let count = 0u64
+    while left > 0 && count < a.slices.len() {
+        let part = std.num.min(a.slices[count].fe, left)
+        a.slices[count].fe = part
+        left -= part
+        count += 1
+    }
+    a.slices.truncate(count)
+}
+
+priv fn Peer.send(peer: Peer, from: Pos, offered: u64) -> u64 needs { marrow.WorldRead, marrow.WorldWrite } {
+    let q = peer.p
+    if offered == 0 || !q.available() { return 0 }
+    let face = peer.contact.face
+    let v = marrow.WorldRead.port_query_neighbor(from.dim, from.x, from.y, from.z, face, marrow.PORT_DOMAIN_ENERGY)
+    if !v.present || v.owner_mod_slot != peer.owner || (v.access & marrow.PORT_ACCESS_INSERT) == 0
+        || v.domain != marrow.PORT_DOMAIN_ENERGY || (v.face != prim.FACE_NONE && v.face != (face ^ 1))
+        || (v.resource_hash != 0 && v.resource_hash != marrow.PORT_ENERGY_RESOURCE_HASH) { return 0 }
+    // Pass the physical face even when the registration is unsided. The
+    // receiver uses query_face to enforce its own side-specific settings.
+    let moved = marrow.WorldWrite.port_insert(q.dim, q.x, q.y, q.z, face ^ 1, marrow.PORT_DOMAIN_ENERGY,
+        marrow.PORT_ENERGY_RESOURCE_HASH, 0, offered.to_i64(), false)
+    if moved <= 0 { 0 } else { std.num.min(moved.to_u64(), offered) }
+}
+
+pub fn Grid.export_power(mut g: Grid) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if g.stopped || g.rebuild { return }
+    let count = g.peers.len()
+    for off in 0u64..count {
+        let peer = g.peers[(g.now % count + off) % count]
+        let i = peer.contact.node
+        let side = peer.contact.face
+        let p = g.members[i].p
+        if g.members[i].s.kind == CABLE {
+            let plan = g.plan(i, false, side, g.members[i].s.rate())
+            let spent = peer.send(p, plan.paid)
+            if spent > 0 {
+                plan.truncate(spent)
+                g.commit_allocation(i, false, side, plan)
+            }
+        } else {
+            let offer = g.members[i].allowance(false, side, g.now)
+            let spent = peer.send(p, offer)
+            if spent > 0 {
+                g.members[i].record(false, side, g.now, spent)
+                g.dirty = true
+            }
+        }
+    }
+}
+
+pub fn Unit.refresh(mut u: Unit) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if u.s.kind == MAGMATOR || u.s.kind == FURNATOR {
+        u.show(if u.running { 1u8 } else { 0u8 })
+    }
+    u.sync_vanilla()
+    if u.published == u.revision || !u.registered { return }
+    u.publish()
+    u.published = u.revision
+}
+
+pub fn drop_stack(p: Pos, mut a: Stack) -> bool needs { marrow.WorldWrite } {
+    if a.count == 0 { return true }
+    let .Some(h) = a.live() else { return false }
+    let result = marrow.WorldWrite.drop_container_stack(p.dim, p.x, p.y, p.z, h)
+    if result.accepted > 0 && result.accepted <= h.amount { a.take(result.accepted.to_u64()) }
+    a.count == 0
+}
+
+priv fn replace_charge(p: Pos, face: u8, index: u16, h: marrow.StackHandle, delta: i64) -> bool
+    needs { marrow.WorldWrite } {
+    let r = marrow.WorldWrite.storage_transfer_ex(p.dim, p.x, p.y, p.z, face, index, h.key.bits,
+        h.aux_val.to_u32(), delta, 0, false)
+    r.moved == delta && !r.simulated
+}
+
+// Energy hoppers change only a single, unstackable chargeable item in
+// each slot. Avoid sided containers with incompatible insertion rules and
+// inventories subject to locks or deferred loot generation.
+pub fn Grid.charge_storage(mut g: Grid, i: u64) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !g.members[i].active || g.members[i].s.kind != HOPPER || !g.members[i].loaded { return }
+    let p = g.members[i].p
+    if g.members[i].returns.count != 0 {
+        if drop_stack(p, mut g.members[i].returns) { g.dirty = true }
+        return
+    }
+    if g.members[i].charge == 0 { return }
+    let face = g.members[i].mount
+    let q = p.neighbor(face)
+    let .Some(state) = q.state() else { return }
+    if state == 0 { return }
+    let loot = [0u8; 1]
+    let .Some(info) = marrow.WorldRead.container_info(q.dim, q.x, q.y, q.z, 0, mut loot) else { return }
+    if (info.flags & (marrow.CONTAINER_FLAG_HAS_LOOT_TABLE | marrow.CONTAINER_FLAG_LOCKED
+        | marrow.CONTAINER_FLAG_IS_SIDED | marrow.CONTAINER_FLAG_IS_DOUBLE)) != 0 { return }
+    let .Some(port) = marrow.WorldRead.port_info(q.dim, q.x, q.y, q.z, face ^ 1) else { return }
+    if port.sided || port.is_multiblock || port.slot_count > 128 { return }
+    let rate = g.members[i].s.rate() / 2
+    for idx in 0u16..port.slot_count {
+        if g.members[i].charge == 0 { break }
+        let old = marrow.WorldRead.port_slot_get(q.dim, q.x, q.y, q.z, face ^ 1, idx)
+        if old.amount != 1 { continue }
+        let .Some(a) = read_item(old) else { continue }
+        let capacity = limit(g.devices, a)
+        let fe = transfer_item(mut a, capacity, std.num.min(g.members[i].charge, rate), false)
+        if fe == 0 { continue }
+        let .Some(new_item) = a.live() else { continue }
+        let .Some(original) = read_item(old) else { continue }
+        if !replace_charge(q, face ^ 1, idx, old, -1) { continue }
+        if !replace_charge(q, face ^ 1, idx, new_item, 1) {
+            if !replace_charge(q, face ^ 1, idx, old, 1) {
+                g.members[i].returns = move original
+                g.dirty = true
+                break
+            }
+            continue
+        }
+        g.members[i].charge -= fe
+        g.members[i].changed()
+        g.dirty = true
+    }
+}

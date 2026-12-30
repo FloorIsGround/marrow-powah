@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PPP",
+    "CDC",
+    "PUP"
+  ],
+  "key": {
+    "C": "powah:capacitor_niotic",
+    "D": "powah:dielectric_casing",
+    "P": "powah:dielectric_paste",
+    "U": "powah:energy_hopper_blazing"
+  },
+  "result": {
+    "id": "powah:energy_hopper_niotic",
+    "count": 1
+  }
+}

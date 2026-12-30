@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "HHH",
+    "MCM",
+    "HHH"
+  ],
+  "key": {
+    "C": "powah:capacitor_hardened",
+    "H": "powah:dielectric_rod_horizontal",
+    "M": "powah:steel_energized"
+  },
+  "result": {
+    "id": "powah:energy_cable_hardened",
+    "count": 12
+  }
+}

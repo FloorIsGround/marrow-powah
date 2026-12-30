@@ -1,0 +1,84 @@
+namespace powah
+
+test "round trip owned item components, partial burns, side masks, partial orbs and signed positions" {
+    let g = grid()
+    let a = add_test(mut g, CELL, 0, -32, -51, 75, 903)
+    let b = add_test(mut g, ORB, 0, 280, 99, -111, 0)
+    let f = add_test(mut g, FURNATOR, 0, 40, 2, 16, 0)
+    let battery_item = item(battery(2), 1)
+    assert battery_item.set_energy(520, 10000000)
+    g.members[a].put(0, move battery_item, plain_input(1))
+    g.members[a].sides = 0x23B
+    g.members[a].signal = 2
+    g.members[b].put(1, item(prim.id_hash_full("minecraft:diamond"), 1), plain_input(1))
+    assert g.members[b].energize(724) == 724
+    g.members[f].put(1, item(prim.id_hash_full("minecraft:coal"), 6),
+        Input { maximum: 64, fuel: 48000, rest: 0, cap: 0 })
+    g.members[f].combust(123)
+    let raw = snapshot(g)
+    let assert .Some(q) = restore(raw.view_of())
+    assert q.members.len() == 3 && q.screens.len() == 0 && !q.dirty && q.rebuild
+    assert q.members[a].sides == 0x23B && q.members[a].signal == 2 && !q.members[a].loaded
+    assert q.members[a].slots[0].fe() == .Some(520u64) && q.members[a].charge == 903
+    assert q.members[b].credit == 724 && q.members[b].piece == 300000
+    assert q.members[f].credit == 45540 && q.members[f].slots[1].count == 5
+    assert std.bytes.eq(snapshot(q).view_of(), raw.view_of())
+}
+
+test "every truncation and single-byte corruption fails closed" {
+    let g = grid()
+    let _ = add_test(mut g, CELL, 3, 10, 71, -83, 2050)
+    let bytes = snapshot(g)
+    for i in 0u64..bytes.len() {
+        assert restore(bytes.view_of()[0u64..i]) is .None
+        bytes[i] ^= 1
+        assert restore(bytes.view_of()) is .None
+        bytes[i] ^= 1
+    }
+    assert restore(bytes.view_of()) is .Some(_)
+    g.stopped = true
+    assert snapshot(g).is_empty()
+}
+
+test "a valid checksum cannot smuggle duplicate coordinates, illegal tanks or invented craft credit" {
+    let b = std.bytes.Bytes.new()
+    let u = unit(pos(0, 1, 2, 3), spec(THERMO, 0), 0)
+    b.push_u64_le(2)
+    encode_unit(mut b, u)
+    encode_unit(mut b, u)
+    assert restore(save.encode_blob(GRID_SCHEMA, GRID_VERSION, b.view_of(), false).view_of()) is .None
+    u.fluid = 4001
+    assert !u.sane()
+    u.fluid = 0
+    u.phase = 40
+    assert !u.sane()
+    u = unit(pos(-1, 1, 2, 3), spec(ORB, 0), 0)
+    u.credit = 1
+    u.piece = 2000
+    assert !u.sane()
+    u.put(1, item(prim.id_hash_full("powah:uraninite_raw"), 1), plain_input(1))
+    u.credit = 1
+    u.piece = 2000
+    assert u.sane()
+    u.slots[0] = item(prim.id_hash_full("powah:uraninite"), 1)
+    assert !u.sane()
+}
+
+test "a damaged selector cannot fall back to a stale snapshot" {
+    let g = grid()
+    let _ = add_test(mut g, CELL, 0, 4, 9, 0, 1000)
+    let bytes = snapshot(g)
+    let hdr = make_selector(1, bytes.view_of())
+    let assert .Some((bank, size)) = parse_selector(hdr)
+    assert bank == 1 && size == bytes.len()
+    for k in 0u64..64u64 {
+        assert parse_selector(hdr[0u64..k]) is .None
+        hdr[k] ^= 1
+        assert parse_selector(hdr) is .None
+        hdr[k] ^= 1
+    }
+    g.members[0].charge = 999
+    let second = snapshot(g)
+    assert second.len() == size
+    assert !std.bytes.eq(hdr[24u64..56u64], second.view_of()[40u64..72u64])
+}

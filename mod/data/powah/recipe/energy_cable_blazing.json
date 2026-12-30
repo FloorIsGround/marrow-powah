@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "HHH",
+    "MCM",
+    "HHH"
+  ],
+  "key": {
+    "C": "powah:capacitor_blazing",
+    "H": "powah:dielectric_rod_horizontal",
+    "M": "powah:crystal_blazing"
+  },
+  "result": {
+    "id": "powah:energy_cable_blazing",
+    "count": 12
+  }
+}

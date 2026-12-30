@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MCM",
+    "UDU",
+    "MCM"
+  ],
+  "key": {
+    "C": "powah:capacitor_niotic",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_niotic",
+    "U": "powah:energy_cell_blazing"
+  },
+  "result": {
+    "id": "powah:energy_cell_niotic",
+    "count": 1
+  }
+}

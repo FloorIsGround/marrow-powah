@@ -1,0 +1,66 @@
+namespace powah
+
+pub const MACHINE_STATE: str = "powah:machine_v1"
+
+pub fn should_drop(s: Spec, e: marrow.BlockBreakCommittedEvent) -> bool {
+    if (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_PLAYER) == 0 || e.player_id == 0
+        || (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CREATIVE) != 0 { return false }
+    if (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CAN_HARVEST) != 0 { return s.capacity() != 0 }
+    (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_QUEUED) != 0 && e.held_item_hash == prim.id_hash_full("powah:wrench")
+}
+
+// A machine item carries local stored quantities only. Ports, schedules,
+// inventory contents, viewers and the old address never move with it.
+pub fn machine_item(u: Unit) -> Option<Stack> {
+    let a = item(u.block, 1)
+    if u.s.capacity() == 0 || (u.charge == 0 && u.credit == 0 && u.fluid == 0 && u.phase == 0) {
+        return .Some(move a)
+    }
+    if u.s.kind == CELL {
+        if !a.set_energy(u.charge, u.s.capacity()) { return .None }
+        return .Some(move a)
+    }
+    let b = std.bytes.Bytes.with_capacity(36)
+    b.push_byte(1)
+    b.push_byte(u.s.kind)
+    b.push_byte(u.s.tier)
+    b.push_byte(u.phase)
+    b.push_u64_le(u.charge)
+    b.push_u64_le(u.credit)
+    b.push_u64_le(u.piece)
+    b.push_u64_le(u.fluid)
+    let patch = component.ComponentPatch.new()
+    patch.set_key(MACHINE_STATE, b.view_of())
+    let .Some(data) = component.encode_patch_checked(patch) else { return .None }
+    a.data = move data
+    .Some(move a)
+}
+
+pub fn unpack_machine(mut u: Unit, a: Stack) -> bool {
+    if u.retire || u.block != a.id || u.s.capacity() == 0 || u.charge != 0 || u.credit != 0 || u.phase != 0
+        || u.piece != 0 || u.fluid != 0 || a.data.is_empty() { return false }
+    if u.s.kind == CELL {
+        let .Some(fe) = a.fe() else { return false }
+        if fe == 0 || fe > u.s.capacity() { return false }
+        u.charge = fe
+        u.changed()
+        return true
+    }
+    let .Some(patch) = a.patch() else { return false }
+    let .Some(raw) = patch.get_payload(MACHINE_STATE) else { return false }
+    if raw.len() != 36 || raw[0] != 1 || raw[1] != u.s.kind || raw[2] != u.s.tier { return false }
+    let copy = unit(u.p, u.s, u.mount)
+    copy.phase = raw[3]
+    copy.charge = wire.get_u64_le(raw, 4)
+    copy.credit = wire.get_u64_le(raw, 12)
+    copy.piece = wire.get_u64_le(raw, 20)
+    copy.fluid = wire.get_u64_le(raw, 28)
+    if !copy.sane() { return false }
+    u.phase = copy.phase
+    u.charge = copy.charge
+    u.credit = copy.credit
+    u.piece = copy.piece
+    u.fluid = copy.fluid
+    u.changed()
+    true
+}

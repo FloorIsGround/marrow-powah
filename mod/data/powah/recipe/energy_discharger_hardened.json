@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PCP",
+    "PDP",
+    "PCP"
+  ],
+  "key": {
+    "C": "powah:capacitor_hardened",
+    "D": "powah:dielectric_casing",
+    "P": "powah:dielectric_paste"
+  },
+  "result": {
+    "id": "powah:energy_discharger_hardened",
+    "count": 1
+  }
+}

@@ -1,0 +1,128 @@
+namespace powah
+
+// Only positions, registered item IDs and the tier colour reach viewers.
+// Neither item components nor owner metadata are part of this channel.
+pub const CHANNEL_EFFECT: str = "powah:orb_v1"
+pub const EFFECT_BYTES: u64 = 84
+
+@derive(Eq)
+pub struct Effect {
+    pub p: Pos
+    pub to: Pos
+    pub tier: u8
+    pub mount: u8
+    pub count: u8
+    pub kind: u8
+    pub ids: [u64; 6]
+    pub life: u8
+    pub result: bool
+}
+
+pub fn no_effect(p: Pos) -> Effect {
+    Effect { p, to: p, tier: 0, mount: 0, count: 0, kind: 0, ids: [0u64; 6], life: 0, result: false }
+}
+
+pub fn Grid.effect(g: Grid, i: u64) -> Effect {
+    let p = g.members[i].p
+    let fx = no_effect(p)
+    if g.members[i].s.kind == ORB {
+        for k in 0u64..7u64 {
+            let id = g.members[i].slots[k].id
+            if id == 0 { continue }
+            if fx.count == 6 { break }
+            fx.ids[fx.count.to_u64()] = id
+            fx.count += 1
+            if k == 0 { fx.result = true; break }
+        }
+        if fx.count > 0 { fx.kind = ORB; fx.life = 35 }
+    } else if g.members[i].s.kind == ROD && g.members[i].output > 0 {
+        let link = g.members[i].link
+        if link < g.members.len() && g.members[link].s.kind == ORB && g.members[link].loaded {
+            fx.kind = ROD
+            fx.life = 10
+            fx.tier = g.members[i].s.tier
+            fx.mount = g.members[i].mount
+            fx.to = g.members[link].p
+        }
+    }
+    fx
+}
+
+pub fn effect_packet(fx: Effect) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(EFFECT_BYTES)
+    encode_position(mut b, fx.p)
+    b.push_byte(fx.kind)
+    b.push_byte(fx.tier)
+    b.push_byte(fx.mount)
+    b.push_byte(fx.count | (if fx.result { 0x80u8 } else { 0u8 }))
+    encode_position(mut b, fx.to)
+    for j in 0u64..6u64 { b.push_u64_le(fx.ids[j]) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+pub fn effect_from(src: [u8]) -> Option<Effect> {
+    if src.len() != EFFECT_BYTES { return .None }
+    let p = decode_position(src, 0)
+    let fx = no_effect(p)
+    fx.kind = src[16]
+    fx.tier = src[17]
+    fx.mount = src[18]
+    fx.count = src[19] & 0x7F
+    fx.result = (src[19] & 0x80) != 0
+    fx.to = decode_position(src, 20)
+    if !p.valid() || fx.tier >= TIER_COUNT || fx.mount >= 6 || fx.count > 6 || !p.within_orb(fx.to) { return .None }
+    if fx.kind == ROD {
+        if p == fx.to || fx.count != 0 || fx.result { return .None }
+        fx.life = 10
+    } else if fx.kind == ORB {
+        if fx.count == 0 || (fx.result && fx.count != 1) || p != fx.to { return .None }
+        fx.life = 35
+    } else if fx.kind != 0 || fx.count != 0 || fx.result { return .None }
+    for k in 0u64..6u64 {
+        fx.ids[k] = wire.get_u64_le(src, 36 + k * 8)
+        if (fx.ids[k] != 0) != (k < fx.count.to_u64()) { return .None }
+    }
+    .Some(fx)
+}
+
+pub fn Grid.stream_effects(mut g: Grid) needs { marrow.Net } {
+    if g.rebuild || g.awake.len() == 0 || g.stopped || !g.ready { return }
+    let sent = 0u32
+    for _ in 0u64..g.awake.len() {
+        if g.effect_cursor >= g.awake.len() { g.effect_cursor = 0 }
+        let i = g.awake[g.effect_cursor]
+        g.effect_cursor += 1
+        if !(g.members[i].s.kind is ORB | ROD) { continue }
+        let fx = g.effect(i)
+        if fx.kind == 0 && g.members[i].cue == 0 { continue }
+        let raw = effect_packet(fx)
+        let tag = if fx.kind == 0 { 0u64 } else { prim.fnv1a_u64(raw.view_of()) }
+        if g.members[i].cue == tag && g.now < g.members[i].next_cue { continue }
+        g.members[i].cue = tag
+        g.members[i].next_cue = g.now + (if fx.kind == ROD { 5u64 } else { 20u64 })
+        let _ = marrow.Net.send_tracking(fx.p.dim, fx.p.x >> 4i32, fx.p.z >> 4i32, marrow.channel_hash(CHANNEL_EFFECT), raw.view_of())
+        sent += 1
+        if sent == 64 { break }
+    }
+}
+
+pub fn Client.effect_update(mut c: Client, move fx: Effect) {
+    for k in 0u64..c.effects.len() {
+        if c.effects[k].p != fx.p { continue }
+        c.effects[k] = move fx
+        return
+    }
+    if fx.life > 0 && c.effects.len() < 512 { c.effects.push(move fx) }
+}
+
+pub fn Client.effect_age(mut c: Client) {
+    c.angle = (c.angle + 1) % 160
+    let i = c.effects.len()
+    while i > 0 {
+        i -= 1
+        if c.effects[i].life > 1 { c.effects[i].life -= 1; continue }
+        let end = c.effects.len() - 1
+        c.effects.swap(i, end)
+        c.effects.truncate(end)
+    }
+}

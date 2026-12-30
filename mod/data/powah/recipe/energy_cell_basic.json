@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "ICI",
+    "CDC",
+    "ICI"
+  ],
+  "key": {
+    "C": "powah:capacitor_basic",
+    "D": "powah:dielectric_casing",
+    "I": "minecraft:iron_ingot"
+  },
+  "result": {
+    "id": "powah:energy_cell_basic",
+    "count": 1
+  }
+}

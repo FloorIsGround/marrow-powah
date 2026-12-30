@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MMM",
+    "CDC",
+    "MUM"
+  ],
+  "key": {
+    "C": "powah:capacitor_spirited",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_spirited",
+    "U": "powah:furnator_niotic"
+  },
+  "result": {
+    "id": "powah:furnator_spirited",
+    "count": 1
+  }
+}

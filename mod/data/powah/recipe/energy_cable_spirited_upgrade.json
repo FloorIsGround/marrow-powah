@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "HHH",
+    "UCU",
+    "HHH"
+  ],
+  "key": {
+    "C": "powah:capacitor_spirited",
+    "H": "powah:dielectric_rod_horizontal",
+    "U": "powah:energy_cable_niotic"
+  },
+  "result": {
+    "id": "powah:energy_cable_spirited",
+    "count": 6
+  }
+}

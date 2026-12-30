@@ -1,0 +1,36 @@
+{
+  "variants": {
+    "facing=north,lit=false": {
+      "model": "powah:block/magmator_spirited",
+      "y": 0
+    },
+    "facing=east,lit=false": {
+      "model": "powah:block/magmator_spirited",
+      "y": 90
+    },
+    "facing=south,lit=false": {
+      "model": "powah:block/magmator_spirited",
+      "y": 180
+    },
+    "facing=west,lit=false": {
+      "model": "powah:block/magmator_spirited",
+      "y": 270
+    },
+    "facing=north,lit=true": {
+      "model": "powah:block/magmator_spirited_lit",
+      "y": 0
+    },
+    "facing=east,lit=true": {
+      "model": "powah:block/magmator_spirited_lit",
+      "y": 90
+    },
+    "facing=south,lit=true": {
+      "model": "powah:block/magmator_spirited_lit",
+      "y": 180
+    },
+    "facing=west,lit=true": {
+      "model": "powah:block/magmator_spirited_lit",
+      "y": 270
+    }
+  }
+}

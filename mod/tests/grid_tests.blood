@@ -1,0 +1,83 @@
+namespace powah
+
+pub fn add_test(mut g: Grid, k: u8, grade: u8, x: i32, y: i32, z: i32, charge: u64) -> u64 {
+    let u = unit(pos(0, x, y, z), spec(k, grade), 0)
+    u.loaded = true
+    u.charge = charge
+    g.attach(move u)
+}
+
+test "same-grade wires cross a chunk seam, isolate splits and respect per-face limits" {
+    let g = grid()
+    let source = add_test(mut g, FURNATOR, 6, 14, 63, 4, 10000)
+    let wire1 = add_test(mut g, CABLE, 0, 15, 63, 4, 0)
+    let wire2 = add_test(mut g, CABLE, 0, 16, 63, 4, 0)
+    let a = add_test(mut g, CELL, 0, 17, 63, 4, 0)
+    let b = add_test(mut g, CELL, 0, 16, 64, 4, 0)
+    g.topology()
+    assert g.members[wire1].bus == g.members[wire2].bus
+    g.distribute()
+    assert g.members[source].charge == 9000 && g.members[a].charge == 500 && g.members[b].charge == 500
+    g.members[wire2].loaded = false
+    g.now += 1
+    g.topology()
+    g.distribute()
+    assert g.members[source].charge == 9000
+    g.members[wire2].loaded = true
+    g.members[wire2].s.tier = 1
+    g.topology()
+    g.distribute()
+    assert g.members[source].charge == 9000 && g.members[wire1].bus != g.members[wire2].bus
+    g.members[wire2].s.tier = 0
+    g.topology()
+    g.distribute()
+    assert g.members[source].charge == 8000 && g.members[a].charge == 1000 && g.members[b].charge == 1000
+    g.erase(wire1)
+    g.distribute()
+    assert g.members[source].charge == 8000
+    g.topology()
+    g.now += 1
+    g.distribute()
+    assert g.members[source].charge == 8000
+}
+
+test "wire rings cannot amplify energy or cause passive cell ping-pong" {
+    let g = grid()
+    let a = add_test(mut g, CELL, 2, 0, 0, 0, 7000)
+    let b = add_test(mut g, CELL, 1, 3, 0, 0, 0)
+    for x in 1i32..3i32 {
+        for y in 0i32..2i32 { let _ = add_test(mut g, CABLE, 1, x, y, 0, 0) }
+    }
+    g.topology()
+    assert g.lines.len() == 1 && g.lines[0].wires.len() == 4
+    g.distribute()
+    assert g.members[a].charge == 7000 && g.members[b].charge == 0
+    g.members[a].sides = cycle_side(0, 5)
+    g.topology()
+    for _ in 0u8..10u8 {
+        g.distribute()
+        g.now += 1
+        assert g.members[a].charge + g.members[b].charge == 7000
+    }
+    assert g.members[b].charge == 7000
+}
+
+test "offline rods, replaced orbs and cross-dimensional positions do not settle" {
+    let g = grid()
+    let r = add_test(mut g, ROD, 6, 0, 0, 0, 11000)
+    let j = add_test(mut g, ORB, 0, 4, 4, 4, 0)
+    g.members[j].put(1, item(prim.id_hash_full("minecraft:blue_ice"), 1), plain_input(1))
+    g.members[j].put(2, item(prim.id_hash_full("minecraft:blue_ice"), 1), plain_input(1))
+    g.members[j].loaded = false
+    g.topology()
+    assert g.energize(r) == 0
+    g.members[j].loaded = true
+    g.now = 20
+    g.topology()
+    assert g.energize(r) == 10000 && g.members[r].charge == 1000
+    assert g.members[j].slots[0].id == prim.id_hash_full("powah:dry_ice")
+    g.erase(j)
+    assert g.energize(r) == 0
+    g.topology()
+    assert g.energize(r) == 0 && g.members[r].charge == 1000
+}

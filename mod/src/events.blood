@@ -1,0 +1,121 @@
+namespace powah
+
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_server<Grid>()
+    marrow.state_drop_client<Client>()
+}
+
+pub fn on_world_load() needs { marrow.Core, marrow.Data, marrow.Save } {
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    if load_grid() is .Some(db) {
+        db.devices = device_catalog()
+        let switch_value = marrow.Save.cfg_get("unloaded_progress", "true")
+        db.timeline.enabled = switch_value == "true" || switch_value == "1" || switch_value == "on"
+        if !db.timeline.enabled { marrow.Core.log(.Info, "Powah unloaded=disabled") }
+        db.ready = true
+        db.queue_all()
+        lease.value = move db
+    } else {
+        lease.value = grid()
+        lease.value.stopped = true
+        marrow.Core.log(.Error, "Powah cannot read the world save. All machines and saving are disabled.")
+    }
+    marrow.state_release(move lease)
+}
+
+pub fn Grid.checkpoint(mut g: Grid) needs { marrow.Core, marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    if !g.ready || g.stopped { return }
+    g.drain_vanilla()
+    g.settle_sleepers()
+    if !g.persist() {
+        g.changed_at = g.now + 40
+        marrow.Core.log(.Error, "Powah could not checkpoint machines. Retrying on the next save.")
+    } else { g.changed_at = NO_TICK }
+}
+
+pub fn on_world_save() needs { marrow.Core, marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    lease.value.checkpoint()
+    marrow.state_release(move lease)
+}
+
+pub fn on_chunk_unload() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let e = marrow.Core.event_context()
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    if lease.value.ready && !lease.value.stopped {
+        lease.value.drain_vanilla()
+        lease.value.unload(Column { dim: e.dim, cx: e.cx, cz: e.cz })
+    }
+    marrow.state_release(move lease)
+}
+
+pub fn on_chunk_load() needs { marrow.Core } {
+    let e = marrow.Core.event_context()
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    lease.value.queue_column(Column { dim: e.dim, cx: e.cx, cz: e.cz })
+    marrow.state_release(move lease)
+}
+
+pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let e = marrow.Core.event_context()
+    if identify(e.block_hash) is .None { return }
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    let p = pos(e.dim, e.x, e.y, e.z)
+    lease.value.queue(p)
+    if e.meta_id != 0 && e.item_hash == e.block_hash && e.player_id != 0 && lease.value.reconcile(p) {
+        if lease.value.live(p) is .Some(i) {
+            if !lease.value.members[i].placed && lease.value.members[i].block == e.block_hash {
+                lease.value.members[i].placed = true
+                if read_item(handle(e.block_hash, 1, e.meta_id)) is .Some(stack) {
+                    if unpack_machine(mut lease.value.members[i], stack) {
+                        lease.value.members[i].publish()
+                        lease.value.dirty = true
+                    }
+                }
+            }
+        }
+    }
+    marrow.state_release(move lease)
+}
+
+pub fn on_block_event() needs { marrow.Core, marrow.WorldWrite } {
+    let .Some(e) = marrow.WorldWrite.block_event() else { return }
+    if e.kind != marrow.BEV_NEIGHBOR_CHANGED || identify(e.block_hash) is .None { return }
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    let p = pos(e.dim, e.x, e.y, e.z)
+    if lease.value.live(p) is .None { lease.value.queue(p) }
+    lease.value.scan_due = 0
+    marrow.state_release(move lease)
+}
+
+pub fn on_block_break_committed(e: marrow.BlockBreakCommittedEvent) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(s) = identify(e.block_hash) else { return }
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    let p = pos(e.dim, e.x, e.y, e.z)
+    if lease.value.ready && !lease.value.stopped {
+        lease.value.drain_vanilla()
+        let want = should_drop(s, e) && (marrow.WorldRead.game_rule_bool(p.dim, prim.id_hash_full("minecraft:block_drops")) ?? false)
+        if want && !lease.value.index.contains(p) { let _ = lease.value.attach(unit(p, s, 0)) }
+        if lease.value.index.lookup(p) is .Some(i) {
+            if lease.value.members[i].block == e.block_hash {
+                if want { lease.value.members[i].shell_pending = true }
+                if !lease.value.destroy(i) { lease.value.queue(p) }
+            }
+        }
+    }
+    marrow.state_release(move lease)
+}
+
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    if lease.value.ready && !lease.value.stopped {
+        lease.value.prepare()
+        if marrow.WorldRead.server_tick_state() is .Some(ts) {
+            if ts.runs_normally { lease.value.advance(); lease.value.stream_effects() }
+        }
+        if !lease.value.screens.is_empty() { lease.value.refresh_menus() }
+        if lease.value.dirty && lease.value.changed_at == NO_TICK { lease.value.changed_at = lease.value.now + 40 }
+        if lease.value.now >= lease.value.changed_at { lease.value.checkpoint() }
+    }
+    marrow.state_release(move lease)
+}

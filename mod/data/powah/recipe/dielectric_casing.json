@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "IHI",
+    "V V",
+    "IHI"
+  ],
+  "key": {
+    "H": "powah:dielectric_rod_horizontal",
+    "I": "minecraft:iron_ingot",
+    "V": "powah:dielectric_rod"
+  },
+  "result": {
+    "id": "powah:dielectric_casing",
+    "count": 1
+  }
+}

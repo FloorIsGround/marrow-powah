@@ -1,0 +1,217 @@
+namespace powah
+
+// The outer record selects a complete set of pages. Each encoded frame also
+// carries the save library's own schema, checked length and checksum. A
+// missing or damaged page disables the grid until an operator restores it.
+pub const WORLD_RECORD: u64 = 0x504F_5741_4847_3031
+pub const GRID_SCHEMA: u64 = 0x504F_5741_4844_3031
+pub const GRID_VERSION: u32 = 1
+pub const MAX_UNITS: u64 = 131072
+pub const MAX_SNAPSHOT: u64 = 134217728
+priv const CHUNK_BYTES: u64 = 524288
+
+pub fn encode_position(mut bytes: std.bytes.Bytes, p: Pos) {
+    bytes.push_u32_le(p.dim.to_u32())
+    bytes.push_u32_le(p.x.to_u32())
+    bytes.push_u32_le(p.y.to_u32())
+    bytes.push_u32_le(p.z.to_u32())
+}
+
+pub fn decode_position(src: [u8], start: u64) -> Pos {
+    pos(wire.get_i32_le(src, start), wire.get_i32_le(src, start + 4),
+        wire.get_i32_le(src, start + 8), wire.get_i32_le(src, start + 12))
+}
+
+pub fn encode_stack(mut bytes: std.bytes.Bytes, a: Stack) {
+    bytes.push_u64_le(a.id)
+    bytes.push_byte(a.count.to_u8())
+    bytes.push_u32_le(a.data.len().to_u32())
+    bytes.push_bytes(a.data.view_of())
+}
+
+pub fn decode_stack(src: [u8], mut offset: u64) -> Option<Stack> {
+    if offset > src.len() || src.len() - offset < 13 { return .None }
+    let a = item(wire.get_u64_le(src, offset), src[offset + 8].to_u64())
+    let size = wire.get_u32_le(src, offset + 9).to_u64()
+    offset += 13
+    if size > marrow.COMPONENT_MAX_PATCH_BYTES || size > src.len() - offset { return .None }
+    if size > 0 {
+        let copy = std.bytes.Bytes.with_capacity(size)
+        copy.push_bytes(src[offset..offset + size])
+        a.data = std.bytes.Bytes.into_vec(move copy)
+    }
+    if !a.valid() { return .None }
+    offset += size
+    .Some(move a)
+}
+
+pub fn Unit.sane(u: Unit) -> bool {
+    if (u.shell_pending && !u.retire) || !u.returns.valid() || !u.p.valid() || !u.s.valid() || u.mount >= 6 || u.sides > 0xFFF || u.signal > 2
+        || u.charge > u.s.capacity() || u.fluid > MAX_TANK || u.credit > u.piece
+        || (u.credit == 0) != (u.piece == 0) || u.slots.len() != u.s.slots().to_u64() { return false }
+    for i in 0u64..u.slots.len() {
+        if !u.slots[i].valid() { return false }
+        if u.slots[i].count > 1 && !(u.s.kind == FURNATOR && i == 1) && !(u.s.kind == ORB && i == 0) {
+            return false
+        }
+    }
+    if u.s.kind == MAGMATOR { return u.phase <= 1 && u.piece <= 10000 && (u.phase == 1 || u.piece == 0) }
+    if u.s.kind == THERMO { return u.phase < 40 && u.piece == 0 }
+    if u.phase != 0 || u.fluid != 0 { return false }
+    if u.s.kind == FURNATOR { return u.piece <= 64424509410u64 }
+    if u.s.kind == ORB {
+        if u.slots[0].count > 0 {
+            for i in 1u64..7u64 { if u.slots[i].count != 0 { return false } }
+        }
+        if u.piece != 0 {
+            let .Some(r) = infusion(u) else { return false }
+            return u.piece == r.cost && u.credit < r.cost
+        }
+    }
+    u.piece == 0
+}
+
+pub fn encode_unit(mut b: std.bytes.Bytes, u: Unit) {
+    encode_position(mut b, u.p)
+    b.push_byte(u.s.kind)
+    b.push_byte(u.s.tier)
+    b.push_byte(u.mount)
+    b.push_byte(u.signal)
+    b.push_u16_le(u.sides)
+    b.push_byte(u.phase)
+    b.push_byte(if u.shell_pending { 2u8 } else if u.retire { 1u8 } else { 0u8 })
+    b.push_u64_le(u.charge)
+    b.push_u64_le(u.credit)
+    b.push_u64_le(u.piece)
+    b.push_u64_le(u.fluid)
+    encode_stack(mut b, u.returns)
+    for i in 0u64..u.slots.len() { encode_stack(mut b, u.slots[i]) }
+}
+
+pub fn decode_unit(src: [u8], mut offset: u64) -> Option<Unit> {
+    if offset > src.len() || src.len() - offset < 56 { return .None }
+    let p = decode_position(src, offset)
+    let s = spec(src[offset + 16], src[offset + 17])
+    if !s.valid() || !p.valid() || src[offset + 18] >= 6 || src[offset + 23] > 2 { return .None }
+    let u = unit(p, s, src[offset + 18])
+    u.signal = src[offset + 19]
+    u.sides = wire.get_u16_le(src, offset + 20)
+    u.phase = src[offset + 22]
+    u.retire = src[offset + 23] != 0
+    u.shell_pending = src[offset + 23] == 2
+    u.placed = true
+    u.charge = wire.get_u64_le(src, offset + 24)
+    u.credit = wire.get_u64_le(src, offset + 32)
+    u.piece = wire.get_u64_le(src, offset + 40)
+    u.fluid = wire.get_u64_le(src, offset + 48)
+    offset += 56
+    let .Some(back) = decode_stack(src, mut offset) else { return .None }
+    u.returns = move back
+    for i in 0u64..u.slots.len() {
+        let .Some(a) = decode_stack(src, mut offset) else { return .None }
+        u.slots[i] = move a
+    }
+    if !u.sane() { return .None }
+    .Some(move u)
+}
+
+pub fn snapshot(g: Grid) -> Vec<u8> {
+    if g.stopped || g.members.len() > MAX_UNITS { return [] }
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(g.members.len())
+    for i in 0u64..g.members.len() {
+        if !g.members[i].sane() || g.index.lookup(g.members[i].p) != .Some(i) { return [] }
+        encode_unit(mut b, g.members[i])
+        if b.view_of().len() > MAX_SNAPSHOT - save.BLOB_HEADER_BYTES { return [] }
+    }
+    save.encode_blob(GRID_SCHEMA, GRID_VERSION, b.view_of(), false)
+}
+
+pub fn restore(src: [u8]) -> Option<Grid> {
+    if src.len() > MAX_SNAPSHOT || src.len() < save.BLOB_HEADER_BYTES || wire.get_u32_le(src, 12) != 0 { return .None }
+    let frame = try { save.decode_blob(src, MAX_SNAPSHOT.to_u32())? } catch {
+        save.SaveError.Truncated | save.SaveError.BadMagic | save.SaveError.BadChecksum
+            | save.SaveError.TooLarge | save.SaveError.CorruptStream | save.SaveError.UnsupportedVersion
+            | save.SaveError.BadHeader | save.SaveError.DuplicateKey => return .None,
+    }
+    if frame.schema_hash != GRID_SCHEMA || frame.schema_version != GRID_VERSION { return .None }
+    let payload = frame.payload.view_of()
+    if payload.len() < 8 { return .None }
+    let count = wire.get_u64_le(payload, 0)
+    if count > MAX_UNITS || count > (payload.len() - 8) / 56 { return .None }
+    let g = grid()
+    let offset = 8u64
+    for _ in 0u64..count {
+        let .Some(u) = decode_unit(payload, mut offset) else { return .None }
+        if g.index.contains(u.p) { return .None }
+        let _ = g.attach(move u)
+    }
+    if offset != payload.len() { return .None }
+    g.dirty = false
+    .Some(move g)
+}
+
+priv fn segment(bank: u8, offset: u64) -> u64 {
+    0x504F_5741_0000_0000u64 | (bank.to_u64() << 28u64) | (offset / CHUNK_BYTES)
+}
+
+// Keep the snapshot digest as part of the selector. A torn switch
+// must never silently select a valid but stale bank of the same size.
+pub fn make_selector(bank: u8, data: [u8]) -> [u8; 64] {
+    let header = [0u8; 64]
+    wire.put_u64_le(mut header, 0, GRID_SCHEMA)
+    wire.put_u64_le(mut header, 8, data.len())
+    wire.put_u64_le(mut header, 16, bank.to_u64())
+    for j in 0u64..32u64 { header[24 + j] = data[40 + j] }
+    let check = prim.fnv1a_u64(header[0u64..56u64])
+    wire.put_u64_le(mut header, 56, check)
+    header
+}
+
+pub fn parse_selector(header: [u8]) -> Option<(u8, u64)> {
+    if header.len() != 64 || wire.get_u64_le(header, 0) != GRID_SCHEMA || wire.get_u64_le(header, 16) > 1
+        || wire.get_u64_le(header, 56) != prim.fnv1a_u64(header[0u64..56u64]) { return .None }
+    let total = wire.get_u64_le(header, 8)
+    if total < save.BLOB_HEADER_BYTES || total > MAX_SNAPSHOT { return .None }
+    .Some((header[16], total))
+}
+
+pub fn Grid.persist(mut g: Grid) -> bool needs { marrow.Save } {
+    if g.stopped { return false }
+    if !g.dirty { return true }
+    let data = snapshot(g)
+    if data.is_empty() { return false }
+    let bank = 1u8 - g.bank
+    let offset = 0u64
+    while offset < data.len() {
+        let end = std.num.min(offset + CHUNK_BYTES, data.len())
+        if !marrow.Save.save_blob(segment(bank, offset), data.view_of()[offset..end]) { return false }
+        offset = end
+    }
+    let header = make_selector(bank, data.view_of())
+    if !marrow.Save.save_blob(WORLD_RECORD, header) { return false }
+    g.bank = bank
+    g.dirty = false
+    true
+}
+
+pub fn load_grid() -> Option<Grid> needs { marrow.Save } {
+    let header = [0u8; 64]
+    let size = marrow.Save.load_blob(WORLD_RECORD, mut header)
+    if size == -1 { return .Some(grid()) }
+    if size != 64 { return .None }
+    let .Some((bank, total)) = parse_selector(header) else { return .None }
+    let chunk = Vec.filled<u8>(std.num.min(CHUNK_BYTES, total), 0)
+    let data = std.bytes.Bytes.with_capacity(total)
+    let offset = 0u64
+    while offset < total {
+        let len = std.num.min(CHUNK_BYTES, total - offset)
+        if marrow.Save.load_blob(segment(bank, offset), mut chunk.view_of_mut()) != len.to_i64() { return .None }
+        data.push_bytes(chunk.view_of()[0u64..len])
+        offset += len
+    }
+    if !std.bytes.eq(header[24u64..56u64], data.view_of()[40u64..72u64]) { return .None }
+    let .Some(g) = restore(data.view_of()) else { return .None }
+    g.bank = bank
+    .Some(move g)
+}

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "GGG",
+    "GDG",
+    "HHH"
+  ],
+  "key": {
+    "D": "powah:dielectric_casing",
+    "G": "#powah:glass",
+    "H": "powah:dielectric_rod_horizontal"
+  },
+  "result": {
+    "id": "powah:energizing_orb",
+    "count": 1
+  }
+}

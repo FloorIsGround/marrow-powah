@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MCM",
+    "UDU",
+    "MCM"
+  ],
+  "key": {
+    "C": "powah:capacitor_hardened",
+    "D": "powah:dielectric_casing",
+    "M": "powah:steel_energized",
+    "U": "powah:energy_cell_basic"
+  },
+  "result": {
+    "id": "powah:energy_cell_hardened",
+    "count": 1
+  }
+}

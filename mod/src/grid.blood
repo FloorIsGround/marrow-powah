@@ -1,0 +1,284 @@
+namespace powah
+
+@derive(Copy, Eq)
+pub struct Jack {
+    pub node: u64
+    pub face: u8
+}
+
+@derive(Copy, Eq)
+pub struct Peer {
+    pub p: Pos
+    pub contact: Jack
+    pub owner: u16
+}
+
+// A connected cable group stores routes only. Splits cannot copy energy
+// because the only reservoirs are machines, inventories and the other mods.
+pub struct Line {
+    pub rate: u64
+    pub sources: Vec<Jack>
+    pub targets: Vec<Jack>
+    pub wires: Vec<u64>
+}
+
+pub fn line(rate: u64) -> Line {
+    Line { rate, sources: [], targets: [], wires: [] }
+}
+
+@derive(Copy, Eq)
+pub struct Session {
+    pub pid: u32
+    pub p: Pos
+    pub nonce: u32
+    pub seq: u64
+    pub seen: u64
+    pub age: u8
+}
+
+pub struct Grid {
+    pub members: Vec<Unit>
+    pub index: Map<Pos, u64>
+    pub columns: Map<Column, Vec<Pos>>
+    pub pending: Map<Pos, u8>
+    pub signatures: Map<u32, u64>
+    pub timeline: Timeline
+    pub sleepers: Map<Pos, u64>
+    pub changed_at: u64
+    pub reset_epoch: u64
+    pub dropped: u64
+    pub ready: bool
+    pub awake: Vec<u64>
+    pub lines: Vec<Line>
+    pub direct: Vec<Jack>
+    pub peers: Vec<Peer>
+    pub scan_due: u64
+    pub effect_cursor: u64
+    pub devices: Map<u64, u64>
+    pub active_packs: Map<u32, bool>
+    pub screens: Vec<Session>
+    pub now: u64
+    pub last_hook: u64
+    pub cursor: u64
+    pub chunk_cursor: u64
+    pub rebuild: bool
+    pub dirty: bool
+    pub stopped: bool
+    pub bank: u8
+}
+
+pub fn grid() -> Grid {
+    Grid {
+        columns: Map.new<Column, Vec<Pos>>(), pending: Map.new<Pos, u8>(),
+        signatures: Map.new<u32, u64>(), timeline: timeline(), sleepers: Map.new<Pos, u64>(),
+        changed_at: NO_TICK, reset_epoch: 0, dropped: 0, ready: false,
+        members: [], index: Map.new<Pos, u64>(), awake: [], lines: [], direct: [], peers: [], scan_due: 0, effect_cursor: 0,
+        devices: known_devices(), active_packs: Map.new<u32, bool>(), screens: [], now: 0, last_hook: NO_TICK, cursor: 0, chunk_cursor: 0,
+        rebuild: true, dirty: false, stopped: false, bank: 0,
+    }
+}
+
+pub fn Grid.attach(mut g: Grid, move u: Unit) -> u64 {
+    let p = u.p
+    if g.index.lookup(p) is .Some(old) { return old }
+    let i = g.members.len()
+    let _ = g.index.insert(p, i)
+    let group = g.columns.remove(p.column()) ?? Vec.new<Pos>()
+    group.push(p)
+    let _ = g.columns.insert(p.column(), move group)
+    g.members.push(move u)
+    g.dirty = true
+    g.rebuild = true
+    i
+}
+
+pub fn Grid.erase(mut g: Grid, i: u64) {
+    let p = g.members[i].p
+    let _ = g.index.remove(p)
+    let _ = g.sleepers.remove(p)
+    if g.columns.remove(p.column()) is .Some(group) {
+        for j in 0u64..group.len() {
+            if group[j] == p {
+                let tail = group.len() - 1
+                group.swap(j, tail)
+                group.truncate(tail)
+                break
+            }
+        }
+        if !group.is_empty() { let _ = g.columns.insert(p.column(), move group) }
+    }
+    let last = g.members.len() - 1
+    if last != i {
+        g.members.swap(i, last)
+        let _ = g.index.insert(g.members[i].p, i)
+    }
+    g.members.truncate(last)
+    g.dirty = true
+    g.rebuild = true
+}
+
+pub fn Grid.live(g: Grid, p: Pos) -> Option<u64> {
+    let .Some(i) = g.index.lookup(p) else { return .None }
+    if !g.members[i].loaded || g.members[i].retire { return .None }
+    .Some(i)
+}
+
+pub fn Unit.exposed(u: Unit, face: u8) -> bool {
+    let setting = side_code(u.sides, face)
+    if setting == 3 { return false }
+    u.s.kind == CABLE || (u.s.can_send() && setting != 2) || (u.s.can_receive() && setting != 1)
+}
+
+priv fn Line.endpoint(mut l: Line, u: Unit, index: u64, face: u8) {
+    let setting = side_code(u.sides, face)
+    let jack = Jack { node: index, face }
+    if u.s.can_send() && setting < 2 { l.sources.push(jack) }
+    if u.s.can_receive() && (setting == 0 || setting == 2) { l.targets.push(jack) }
+}
+
+priv fn Grid.flood(mut g: Grid, start: u64) {
+    let id = g.lines.len()
+    let tier = g.members[start].s.tier
+    let l = line(g.members[start].s.rate())
+    g.members[start].bus = id
+    l.wires.push(start)
+    let head = 0u64
+    while head < l.wires.len() {
+        let i = l.wires[head]
+        head += 1
+        for face in 0u8..6u8 {
+            if !g.members[i].exposed(face) { continue }
+            let p = g.members[i].p.neighbor(face)
+            let .Some(next) = g.live(p) else { continue }
+            if !g.members[next].exposed(face ^ 1) { continue }
+            if g.members[next].s.kind == CABLE {
+                if g.members[next].s.tier != tier || g.members[next].bus != NO_TICK { continue }
+                g.members[next].bus = id
+                l.wires.push(next)
+            } else {
+                l.endpoint(g.members[next], next, face ^ 1)
+            }
+        }
+    }
+    g.lines.push(move l)
+}
+
+// Rebuild only after a lifetime, side-mode, or chunk boundary. All indexes,
+// including rod targets, are ephemeral and invalid while rebuild is true.
+pub fn Grid.topology(mut g: Grid) {
+    g.awake.clear()
+    g.lines.clear()
+    g.direct.clear()
+    g.peers.clear()
+    g.scan_due = 0
+    for i in 0u64..g.members.len() {
+        g.members[i].bus = NO_TICK
+        if g.members[i].link != NO_TICK { g.members[i].next_link = 0 }
+        g.members[i].link = NO_TICK
+        if g.members[i].loaded && !g.members[i].retire { g.awake.push(i) }
+    }
+    for at in 0u64..g.awake.len() {
+        let i = g.awake[at]
+        if g.members[i].s.kind == CABLE {
+            if g.members[i].bus == NO_TICK { g.flood(i) }
+            for side in 0u8..6u8 {
+                if !g.members[i].exposed(side) { continue }
+                if g.live(g.members[i].p.neighbor(side)) is .None { g.direct.push(Jack { node: i, face: side }) }
+            }
+            continue
+        }
+        if !g.members[i].s.can_send() { continue }
+        for side in 0u8..6u8 {
+            if !g.members[i].exposed(side) { continue }
+            let q = g.members[i].p.neighbor(side)
+            let j = Jack { node: i, face: side }
+            if g.live(q) is .Some(n) {
+                if !accepted(g.members[i].s, side_code(g.members[i].sides, side),
+                       g.members[n].s, side_code(g.members[n].sides, side ^ 1)) { continue }
+                let l = line(g.members[i].s.rate())
+                l.sources.push(j)
+                l.targets.push(Jack { node: n, face: side ^ 1 })
+                g.lines.push(move l)
+            } else {
+                g.direct.push(j)
+            }
+        }
+    }
+    g.rebuild = false
+}
+
+priv fn Grid.between(mut g: Grid, src: Jack, dst: Jack, rate: u64) -> u64 {
+    let a = src.node
+    let b = dst.node
+    if a == b || !accepted(g.members[a].s, side_code(g.members[a].sides, src.face),
+        g.members[b].s, side_code(g.members[b].sides, dst.face)) { return 0 }
+    let available = g.members[a].allowance(false, src.face, g.now)
+    let request = g.members[b].allowance(true, dst.face, g.now)
+    let amount = std.num.min(rate, std.num.min(available, request))
+    if amount > 0 {
+        g.members[a].record(false, src.face, g.now, amount)
+        g.members[b].record(true, dst.face, g.now, amount)
+        g.dirty = true
+    }
+    amount
+}
+
+pub fn Grid.distribute(mut g: Grid) {
+    if g.rebuild || g.stopped { return }
+    for k in 0u64..g.lines.len() {
+        let sources = g.lines[k].sources.len()
+        let targets = g.lines[k].targets.len()
+        if sources == 0 || targets == 0 { continue }
+        // Rotate the first receiver so a small continuous supply can serve
+        // every branch. A cable's rate is per receiving connection.
+        for offset in 0u64..targets {
+            let target = g.lines[k].targets[(offset + g.now % targets) % targets]
+            let left = g.lines[k].rate
+            for j in 0u64..sources {
+                let source = g.lines[k].sources[(g.now % sources + j) % sources]
+                let amount = g.between(source, target, left)
+                left -= amount
+                if left == 0 || g.members[target.node].allowance(true, target.face, g.now) == 0 { break }
+            }
+        }
+    }
+}
+
+priv fn before(a: Pos, b: Pos) -> bool {
+    if a.x != b.x { return a.x < b.x }
+    if a.y != b.y { return a.y < b.y }
+    a.z < b.z
+}
+
+// A loaded rod discovers an orb inside the observed nine-block cube.
+// Links are revalidated after every topology change and never persist.
+pub fn Grid.link_rod(mut g: Grid, i: u64) {
+    if g.rebuild || g.members[i].s.kind != ROD || !g.members[i].loaded { return }
+    if g.members[i].link != NO_TICK || g.now < g.members[i].next_link { return }
+    g.members[i].next_link = g.now + 20
+    let origin = g.members[i].p
+    for a in 0u64..g.awake.len() {
+        let other = g.awake[a]
+        if g.members[other].s.kind == ORB && origin.within_orb(g.members[other].p) {
+            let prev = g.members[i].link
+            if prev == NO_TICK || before(g.members[other].p, g.members[prev].p) { g.members[i].link = other }
+        }
+    }
+}
+
+pub fn Grid.energize(mut g: Grid, i: u64) -> u64 {
+    if g.rebuild || g.stopped || !g.members[i].loaded || !g.members[i].active || g.members[i].s.kind != ROD {
+        return 0
+    }
+    g.link_rod(i)
+    let j = g.members[i].link
+    if j >= g.members.len() || !g.members[j].loaded || !g.members[j].p.within_orb(g.members[i].p) { return 0 }
+    let offer = std.num.min(g.members[i].charge, g.members[i].s.rate())
+    let paid = g.members[j].energize(offer)
+    if paid > 0 {
+        g.members[i].charge -= paid
+        g.members[i].changed()
+        g.dirty = true
+    }
+    paid
+}

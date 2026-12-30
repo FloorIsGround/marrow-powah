@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PMP",
+    "CRC",
+    "PUP"
+  ],
+  "key": {
+    "C": "powah:capacitor_spirited",
+    "M": "powah:crystal_spirited",
+    "P": "powah:dielectric_paste",
+    "R": "minecraft:redstone_block",
+    "U": "powah:battery_niotic"
+  },
+  "result": {
+    "id": "powah:battery_spirited",
+    "count": 1
+  }
+}

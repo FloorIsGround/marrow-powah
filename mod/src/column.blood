@@ -1,0 +1,12 @@
+namespace powah
+
+@derive(Copy, Eq, Hash)
+pub struct Column {
+    pub dim: i32
+    pub cx: i32
+    pub cz: i32
+}
+
+pub fn Pos.column(p: Pos) -> Column {
+    Column { dim: p.dim, cx: p.x >> 4i32, cz: p.z >> 4i32 }
+}

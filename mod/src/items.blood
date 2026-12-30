@@ -1,0 +1,192 @@
+namespace powah
+
+// The bytes belong to the machine. No transient component ID crosses a save,
+// a split, a client connection, or a world-load boundary.
+pub struct Stack {
+    pub id: u64
+    pub count: u64
+    pub data: Vec<u8>
+}
+
+pub fn item(id: u64, count: u64) -> Stack {
+    Stack { id, count, data: [] }
+}
+
+pub fn empty() -> Stack { item(0, 0) }
+
+pub fn Stack.same(a: Stack, b: Stack) -> bool {
+    a.id == b.id && std.bytes.eq(a.data.view_of(), b.data.view_of())
+}
+
+pub fn Stack.take(mut a: Stack, count: u64) {
+    if count >= a.count { a = empty() } else { a.count -= count }
+}
+
+pub fn Stack.valid(a: Stack) -> bool {
+    if a.id == 0 || a.count == 0 { return a.id == 0 && a.count == 0 && a.data.is_empty() }
+    a.count <= 99 && (a.data.is_empty() || (a.data.len() <= marrow.COMPONENT_MAX_PATCH_BYTES
+        && component.is_valid_canonical_patch(a.data.view_of())))
+}
+
+pub fn handle(id: u64, amount: u64, meta: u32) -> marrow.StackHandle {
+    marrow.StackHandle { key: resource.key_from_bits(id), amount: amount.to_i64(), aux_val: meta.to_u64() }
+}
+
+pub fn read_item(h: marrow.StackHandle) -> Option<Stack> needs { marrow.WorldRead } {
+    if h.amount < 1 || h.amount > 99 || h.key.bits == 0 || h.aux_val >= 0xFFFF_FFFFu64 { return .None }
+    let a = item(h.key.bits, h.amount.to_u64())
+    if h.aux_val == 0 { return .Some(move a) }
+    let token = h.aux_val.to_u32()
+    let length = marrow.WorldRead.component_export(token, mut a.data.view_of_mut())
+    if length <= 0 || length.to_u64() > marrow.COMPONENT_MAX_PATCH_BYTES { return .None }
+    a.data = Vec.filled<u8>(length.to_u64(), 0)
+    if marrow.WorldRead.component_export(token, mut a.data.view_of_mut()) != length || !a.valid() { return .None }
+    if component.is_empty_canonical_patch(a.data.view_of()) { a.data.clear() }
+    .Some(move a)
+}
+
+pub fn Stack.live(a: Stack) -> Option<marrow.StackHandle> needs { marrow.WorldWrite } {
+    if a.id == 0 { return .Some(marrow.stack_handle_empty()) }
+    let token = 0u32
+    if !a.data.is_empty() {
+        token = marrow.WorldWrite.component_merge(0, a.data.view_of())
+        if token == 0 || token == 0xFFFF_FFFF { return .None }
+    }
+    .Some(handle(a.id, a.count, token))
+}
+
+pub fn Stack.patch(a: Stack) -> Option<component.ComponentPatch> {
+    if a.data.is_empty() { return .Some(component.ComponentPatch.new()) }
+    component.decode_patch(a.data.view_of())
+}
+
+pub fn Stack.fe(a: Stack) -> Option<u64> {
+    if a.id == 0 || a.count != 1 { return .None }
+    let .Some(parts) = a.patch() else { return .None }
+    let .Some(raw) = parts.get_payload(component.KEY_ENERGY) else { return .Some(0) }
+    let .Some(number) = component.decode_energy_i64(raw) else { return .None }
+    if number < 0 { return .None }
+    // Reject e.g. a Byte tag claiming to hold an unsigned 32-bit value.
+    if raw.len() == 9 {
+        let bound: i64 = match raw[0] {
+            1 => 127, 2 => 32767, 3 => 2147483647, 4 => 0x7FFF_FFFF_FFFF_FFFF, _ => return .None,
+        }
+        if number > bound { return .None }
+    }
+    .Some(number.to_u64())
+}
+
+pub fn Stack.set_energy(mut a: Stack, fe: u64, capacity: u64) -> bool {
+    if a.id == 0 || a.count != 1 || fe > capacity || capacity == 0 || capacity > 0x7FFF_FFFF_FFFF_FFFF { return false }
+    let .Some(p) = a.patch() else { return false }
+    let payload = component.encode_energy_i64(fe.to_i64())
+    p.set_key(component.KEY_ENERGY, payload.view_of())
+    let ratio = fe.to_f64() / capacity.to_f64()
+    let r = std.num.min(255u32, (510.0 * (1.0 - ratio)).to_u32())
+    let g = std.num.min(255u32, (510.0 * ratio).to_u32())
+    let bar = component.encode_bar_payload((ratio * 13.0 + 0.5).to_u8(), (r << 16u32) | (g << 8u32))
+    p.set_key(component.KEY_BAR, bar)
+    let .Some(raw) = component.encode_patch_checked(p) else { return false }
+    if raw.len() > marrow.COMPONENT_MAX_PATCH_BYTES { return false }
+    a.data = move raw
+    true
+}
+
+pub fn battery(t: u8) -> u64 {
+    let tier = tier_id(t)
+    prim.id_hash_full("powah:battery_$tier")
+}
+
+pub fn is_gadget(id: u64) -> bool {
+    id == prim.id_hash_full("mininggadgets:mininggadget_simple")
+        || id == prim.id_hash_full("mininggadgets:mininggadget_fancy")
+        || id == prim.id_hash_full("mininggadgets:mininggadget")
+}
+
+pub fn known_devices() -> Map<u64, u64> {
+    let devices = Map.new<u64, u64>()
+    for t in 0u8..TIER_COUNT {
+        let cell = spec(CELL, t)
+        let _ = devices.insert(battery(t), cell.capacity())
+        let _ = devices.insert(prim.id_hash(NS, cell.path()), cell.capacity())
+    }
+    devices
+}
+
+pub fn device_catalog() -> Map<u64, u64> needs { marrow.Data } {
+    let out = known_devices()
+    let section: Vec<u8> = []
+    let n = marrow.Data.read_clot_section(10, mut section.view_of_mut())
+    if n <= 0 || n > 33554432 { return out }
+    section = Vec.filled<u8>(n.to_u64(), 0)
+    if marrow.Data.read_clot_section(10, mut section.view_of_mut()) != n { return out }
+    let raw = section.view_of()
+    for index in 0u32..content.count_of(raw, content.TBL_ITEM) {
+        let .Some(entry) = content.item_at(raw, index) else { continue }
+        if entry.energy_cap > 0 && entry.energy_cap <= 0x7FFF_FFFF_FFFF_FFFF && entry.max_stack == 1 {
+            let _ = out.insert(entry.id_hash, entry.energy_cap)
+        }
+    }
+    out
+}
+
+pub fn limit(devices: Map<u64, u64>, a: Stack) -> u64 {
+    if a.id == 0 || a.count != 1 { return 0 }
+    if !is_gadget(a.id) { return devices.lookup(a.id) ?? 0 }
+    let .Some(props) = a.patch() else { return 0 }
+    let .Some(raw) = props.get_payload("mininggadgets:energy_capacity") else { return 1000000 }
+    let .Some(cap) = component.decode_energy_i64(raw) else { return 0 }
+    if raw.len() != 9 || raw[0] != 4 { return 0 }
+    match cap {
+        1000000 | 2000000 | 5000000 | 10000000 => cap.to_u64(), _ => 0,
+    }
+}
+
+// Conversion is staged before committing either endpoint. A full component
+// patch or a failed conversion leaves both the device and the source alone.
+pub fn transfer_item(mut a: Stack, capacity: u64, request: u64, extract: bool) -> u64 {
+    if request == 0 || capacity == 0 { return 0 }
+    let .Some(now) = a.fe() else { return 0 }
+    if now > capacity { return 0 }
+    let amount = std.num.min(request, if extract { now } else { capacity - now })
+    if amount == 0 { return 0 }
+    if a.set_energy(if extract { now - amount } else { now + amount }, capacity) { amount } else { 0 }
+}
+
+@derive(Copy, Eq)
+pub struct Input {
+    pub maximum: u64
+    pub fuel: u64
+    pub rest: u64
+    pub cap: u64
+}
+
+pub fn plain_input(maximum: u64) -> Input {
+    Input { maximum, fuel: 0, rest: 0, cap: 0 }
+}
+
+pub fn stack_size(h: marrow.StackHandle) -> u64 needs { marrow.WorldRead } {
+    if h.key.bits == 0 { return 64 }
+    let .Some(d) = marrow.WorldRead.item_details_for(h.key.bits, h.aux_val.to_u32()) else { return 1 }
+    std.num.clamp(d.max_stack.to_u64(), 1u64, 99u64)
+}
+
+pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, token: u32)
+    -> Option<Input> needs { marrow.WorldRead } {
+    if slot >= s.slots() || a.id == 0 { return .None }
+    if s.kind == ORB {
+        if slot == 0 { return .None }
+        return .Some(plain_input(1))
+    }
+    if s.kind == FURNATOR && slot == 1 {
+        let .Some(f) = marrow.WorldRead.item_fuel_info(dim, a.id, token) else { return .None }
+        let price = fuel_fe(f.burn_ticks)
+        if price == 0 || f.remainder_meta_id != 0 { return .None }
+        let bound = if f.remainder_hash == 0 { stack_size(handle(a.id, 1, token)) } else { 1u64 }
+        return .Some(Input { maximum: bound, fuel: price, rest: f.remainder_hash, cap: 0 })
+    }
+    let capacity = limit(devices, a)
+    let .Some(amount) = a.fe() else { return .None }
+    if capacity == 0 || amount > capacity { return .None }
+    .Some(Input { maximum: 1, fuel: 0, rest: 0, cap: capacity })
+}

@@ -1,0 +1,87 @@
+namespace powah
+
+test "reject confusing energy and item keys, invalid sides, impossible counts and partial millibuckets" {
+    let q = marrow.port_io_request_empty()
+    q.domain = marrow.PORT_DOMAIN_ENERGY
+    q.op = marrow.PORT_IO_OP_INSERT
+    q.resource_hash = marrow.PORT_ENERGY_RESOURCE_HASH
+    q.amount = 100
+    let cell = spec(CELL, 0)
+    assert permitted_io(q, cell)
+    q.resource_hash = prim.id_hash_full("minecraft:coal")
+    assert !permitted_io(q, cell)
+    q.resource_hash = marrow.PORT_ENERGY_RESOURCE_HASH
+    q.meta_id = 1
+    assert !permitted_io(q, cell)
+    q.meta_id = 0
+    q.slot_start = 1
+    assert !permitted_io(q, cell)
+    q.slot_start = 0
+    q.amount = -1
+    assert !permitted_io(q, cell)
+    q.amount = 900
+    for face in 6u8..255u8 {
+        q.query_face = face
+        if face != prim.FACE_NONE { assert !permitted_io(q, cell) }
+    }
+    q.query_face = 1
+    q.domain = marrow.PORT_DOMAIN_FLUID
+    let mag = spec(MAGMATOR, 3)
+    q.resource_hash = prim.id_hash_full("minecraft:water")
+    assert !permitted_io(q, mag)
+    assert permitted_io(q, spec(THERMO, 6))
+    q.resource_hash = prim.id_hash_full("minecraft:lava")
+    assert permitted_io(q, mag)
+    q.op = marrow.PORT_IO_OP_EXTRACT
+    assert !permitted_io(q, mag)
+    assert fluid_offered(3999, 80) == 0 && fluid_offered(3999, 162) == 1
+    assert fluid_offered(0, 0x7FFF_FFFF_FFFF_FFFF) == MAX_TANK
+    assert fluid_offered(4001, 81000) == 0 && fluid_offered(0, -81000) == 0
+}
+
+test "cable reservation never double counts a cell wrapped on three sides" {
+    let g = grid()
+    let c = add_test(mut g, CELL, 0, 1, 0, 1, 330)
+    let w = add_test(mut g, CABLE, 6, 1, 1, 1, 0)
+    for x in 0i32..3i32 {
+        if x != 1 {
+            let _ = add_test(mut g, CABLE, 6, x, 0, 1, 0)
+            let _ = add_test(mut g, CABLE, 6, x, 1, 1, 0)
+        }
+    }
+    g.topology()
+    assert g.lines[0].sources.len() == 3
+    let plan = g.plan(w, false, 1, NO_TICK)
+    assert plan.paid == 330
+    assert g.plan(w, false, 1, NO_TICK).paid == 330
+    assert g.members[c].charge == 330 && g.members[w].charge == 0
+    plan.truncate(300)
+    g.commit_allocation(w, false, 1, plan)
+    assert g.members[c].charge == 30 && g.members[w].charge == 0
+    g.members[c].charge = g.members[c].s.capacity() - 10
+    let into = g.plan(w, true, 1, NO_TICK)
+    assert into.paid == 10
+    g.commit_allocation(w, true, 1, into)
+    assert g.members[c].charge == g.members[c].s.capacity() && g.plan(w, true, 1, 500).paid == 0
+    g.erase(c)
+    assert g.plan(w, false, 1, NO_TICK).paid == 0
+}
+
+test "partial peer acceptance charges only the allocated prefix and shares the cable port budget" {
+    let g = grid()
+    let a = add_test(mut g, CELL, 4, -1, 0, 0, 150)
+    let b = add_test(mut g, CELL, 4, 1, 0, 0, 6000)
+    let w = add_test(mut g, CABLE, 0, 0, 0, 0, 0)
+    g.topology()
+    let plan = g.plan(w, false, 1, 6000)
+    assert plan.paid == 500
+    plan.truncate(355)
+    g.commit_allocation(w, false, 1, plan)
+    assert g.members[a].charge + g.members[b].charge == 6150 - 355
+    assert g.plan(w, false, 1, NO_TICK).paid == 145
+    assert g.plan(w, false, 0, NO_TICK).paid == 500
+    g.now += 1
+    assert g.plan(w, false, 1, NO_TICK).paid == 500
+    g.members[w].sides = 0xFFF
+    assert g.plan(w, false, 1, NO_TICK).paid == 0
+}

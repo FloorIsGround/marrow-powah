@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PMP",
+    "MLM",
+    "PMP"
+  ],
+  "key": {
+    "L": "powah:capacitor_basic_large",
+    "M": "powah:steel_energized",
+    "P": "powah:dielectric_paste"
+  },
+  "result": {
+    "id": "powah:capacitor_hardened",
+    "count": 2
+  }
+}

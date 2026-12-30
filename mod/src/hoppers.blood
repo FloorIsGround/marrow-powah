@@ -1,0 +1,113 @@
+namespace powah
+
+// Published slots let vanilla hoppers run on their own cooldowns and face
+// rules. At every authority boundary, drain acknowledged changes before
+// allowing a click, machine tick, port request, removal or checkpoint.
+@derive(Copy, Eq)
+pub struct Binding {
+    pub epoch: u64
+    pub seq: u64
+}
+
+pub fn unbound() -> Binding { Binding { epoch: 0, seq: 0 } }
+
+pub fn Spec.feeds(s: Spec) -> bool { s.kind == ORB || s.kind == FURNATOR }
+
+pub fn Unit.unbind(mut u: Unit) needs { marrow.WorldWrite } {
+    if !u.s.feeds() { return }
+    let p = u.p
+    let _ = marrow.WorldWrite.container_unpublish(p.dim, p.x, p.y, p.z, marrow.PUBLISHED_SLOT_ALL)
+    u.bound = [unbound(); 7]
+    u.sync_slots = true
+}
+
+// The vanilla interface has one exact filter per slot. Start with coal.
+// Priming the slot with another valid fuel switches that filter until the
+// last piece is consumed. The item port and the menu accept all furnace fuel.
+pub fn published_spec(u: Unit, slot: u64) -> Option<marrow.PublishedSlotSpec> {
+    if slot >= u.slots.len() || !u.s.feeds() || !u.loaded || u.retire { return .None }
+    if u.s.kind == FURNATOR && slot != 1 { return .None }
+    let hash = u.slots[slot].id
+    let count = u.slots[slot].count.to_u32()
+    let limit = u.slot_limit(slot).to_u32()
+    let spec = marrow.published_slot_plain(slot.to_u16(), hash, count, limit, 0, 0, u.bound[slot].seq)
+    if !u.slots[slot].data.is_empty() {
+        // Component-bearing inputs remain private to the machine and PortBus.
+        spec.item_hash = 0
+        spec.count = 0
+        return .Some(spec)
+    }
+    if u.s.kind == ORB {
+        if slot == 0 { spec.extract_mask = marrow.PUBLISHED_FACE_MASK_ALL }
+        else if u.slots[0].count == 0 { spec.insert_mask = marrow.PUBLISHED_FACE_MASK_ALL }
+    } else {
+        spec.flags = marrow.PUBLISHED_SLOT_FILTERED
+        if hash == 0 || u.inputs[slot].fuel != 0 {
+            spec.filter_item_hash = if hash == 0 { prim.id_hash_full("minecraft:coal") } else { hash }
+            spec.insert_mask = marrow.PUBLISHED_FACE_MASK_ALL
+        } else { spec.extract_mask = marrow.PUBLISHED_FACE_MASK_ALL }
+    }
+    .Some(spec)
+}
+
+pub fn Unit.sync_vanilla(mut u: Unit) needs { marrow.WorldWrite } {
+    if !u.sync_slots || !u.s.feeds() || !u.loaded || u.retire { return }
+    let p = u.p
+    u.sync_slots = false
+    for slot in 0u64..u.slots.len() {
+        let .Some(spec) = published_spec(u, slot) else { continue }
+        let r = marrow.WorldWrite.container_publish_slot(p.dim, p.x, p.y, p.z, spec)
+        if r.status == marrow.PUBLISHED_SLOT_STALE_SEQ && r.seq == 0 && r.pending_deltas == 0 {
+            spec.expected_seq = 0
+            r = marrow.WorldWrite.container_publish_slot(p.dim, p.x, p.y, p.z, spec)
+        }
+        if r.status == marrow.PUBLISHED_SLOT_OK {
+            u.bound[slot] = Binding { seq: r.seq, epoch: r.epoch }
+        } else {
+            // Stop exposing an old snapshot after a refused update. Pending
+            // receipts remain readable after unpublishing.
+            let _ = marrow.WorldWrite.container_unpublish(p.dim, p.x, p.y, p.z, slot.to_u16())
+            if r.pending_deltas == 0 { u.bound[slot] = unbound() }
+            u.sync_slots = true
+        }
+    }
+}
+
+pub fn Unit.accept_vanilla(mut u: Unit, d: marrow.PublishedSlotDelta) -> bool {
+    let slot = d.slot.to_u64()
+    if slot >= u.slots.len() || d.meta_id != 0 || d.item_hash == 0 || d.epoch == 0
+        || u.bound[slot].epoch != d.epoch || d.seq <= u.bound[slot].seq
+        || d.new_count.to_u64() > u.slot_limit(slot) || !u.slots[slot].data.is_empty() { return false }
+    if u.slots[slot].id != 0 && u.slots[slot].id != d.item_hash { return false }
+    if d.new_count.to_i64() != u.slots[slot].count.to_i64() + d.delta.to_i64() { return false }
+    let .Some(spec) = published_spec(u, slot) else { return false }
+    if d.kind == marrow.PUBLISHED_DELTA_INSERT {
+        if d.delta != 1 || spec.insert_mask == 0 || (spec.filter_item_hash != 0 && spec.filter_item_hash != d.item_hash) {
+            return false
+        }
+        u.put(slot, item(d.item_hash, d.new_count.to_u64()), plain_input(spec.limit.to_u64()))
+    } else if d.kind == marrow.PUBLISHED_DELTA_EXTRACT {
+        if d.delta != -1 || spec.extract_mask == 0 { return false }
+        u.withdraw(slot, 1)
+    } else { return false }
+    u.bound[slot].seq = d.seq
+    true
+}
+
+pub fn Grid.drain_vanilla(mut g: Grid) needs { marrow.WorldWrite, marrow.WorldRead } {
+    if !g.ready || g.stopped || g.members.is_empty() { return }
+    let changes = [marrow.published_slot_delta_empty(); 64]
+    for _ in 0u32..(marrow.MAX_PUBLISHED_PENDING_DELTAS_PER_OWNER / marrow.MAX_PUBLISHED_DRAIN_PER_CALL) {
+        let n = marrow.WorldWrite.container_drain_deltas(mut changes)
+        for j in 0u64..n.to_u64() {
+            let d = changes[j]
+            let p = pos(d.dim, d.x, d.y, d.z)
+            let .Some(i) = g.live(p) else { continue }
+            if g.members[i].accept_vanilla(d) {
+                if g.members[i].s.kind == FURNATOR { g.reclassify(i) }
+                g.dirty = true
+            }
+        }
+        if n < marrow.MAX_PUBLISHED_DRAIN_PER_CALL { break }
+    }
+}

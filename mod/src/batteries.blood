@@ -1,0 +1,130 @@
+namespace powah
+
+pub const CHARGING: str = "powah:charging"
+
+// This flag is carried on the battery, so moving it to a different
+// inventory moves the setting as well. No player identity is attached.
+pub fn Stack.charging(a: Stack) -> bool {
+    if a.count != 1 || battery_tier(a.id) is .None || a.data.is_empty() { return false }
+    let .Some(patch) = a.patch() else { return false }
+    let .Some(raw) = patch.get_payload(CHARGING) else { return false }
+    raw.len() == 1 && raw[0] == 1
+}
+
+pub fn Stack.charging_set(mut a: Stack, on: bool) -> bool {
+    if a.count != 1 || battery_tier(a.id) is .None { return false }
+    let .Some(patch) = a.patch() else { return false }
+    if on { patch.set_key(CHARGING, [1u8]) }
+    else { let _ = patch.clear_key(CHARGING) }
+    if patch.is_empty() { a.data.clear(); return true }
+    let .Some(raw) = component.encode_patch_checked(patch) else { return false }
+    if raw.len() > marrow.COMPONENT_MAX_PATCH_BYTES { return false }
+    a.data = move raw
+    true
+}
+
+pub fn replace_one(pid: u32, slot: u16, old: marrow.StackHandle, next: marrow.StackHandle) -> bool
+    needs { marrow.Core, marrow.WorldWrite } {
+    if old.amount != 1 || next.amount != 1 || player_move(pid, slot, old, -1, false) != -1 { return false }
+    if player_move(pid, slot, next, 1, false) == 1 { return true }
+    if player_move(pid, slot, old, 1, false) != 1 {
+        marrow.Core.log(.Error, "Powah could not restore a removed item")
+    }
+    false
+}
+
+pub fn hand_slot(pid: u32, hand: u8) -> Option<u16> needs { marrow.WorldRead } {
+    if hand == 1 { return .Some(40) }
+    if hand != 0 { return .None }
+    let selected = marrow.WorldRead.player_selected_slot(pid.to_u64())
+    if selected < 9 { .Some(selected.to_u16()) } else { .None }
+}
+
+pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let e = marrow.Core.event_context()
+    if e.player_id == 0 || !marrow.event_is_plain_item_use(e) || battery_tier(e.item_hash) is .None { return }
+    if (e.flags & 1) == 0 { return }
+    let pid = e.player_id
+    let .Some(slot) = hand_slot(pid, e.hand) else { return }
+    let before = marrow.WorldRead.player_slot_get(pid, slot)
+    if before.key.bits != e.item_hash || before.amount != 1 || before.aux_val != e.meta_id.to_u64() { return }
+    let .Some(a) = read_item(before) else { return }
+    let on = !a.charging()
+    if !a.charging_set(on) { return }
+    let .Some(after) = a.live() else { return }
+    marrow.Core.cancel_event()
+    if replace_one(pid, slot, before, after) {
+        feedback(pid, if on { "Charging enabled" } else { "Charging disabled" })
+        if marrow.state_claim_server<Grid>(grid) is .Some(lease) {
+            let _ = lease.value.active_packs.insert(pid, true)
+            marrow.state_release(move lease)
+        }
+    }
+}
+
+pub fn pocket_slot(i: u16) -> u16 { if i == 36 { 40 } else { i } }
+
+// Target limits govern an active battery. Never feed another battery,
+// even when its own charging flag is off. A charged stack in a machine
+// is not a portable source until it is back in a live player's inventory.
+pub fn device_request(id: u64, fallback: u64) -> u64 {
+    if battery_tier(id) is .Some(_) { return 0 }
+    if identify(id) is .Some(s) { return if s.kind == CELL { s.rate() } else { 0u64 } }
+    fallback
+}
+
+priv fn Grid.recharge(g: Grid, pid: u32, source: u16, tier: u8, h: marrow.StackHandle) -> bool
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(supply) = read_item(h) else { return false }
+    if !supply.charging() { return false }
+    let .Some(balance) = supply.fe() else { return false }
+    let s = spec(CELL, tier)
+    if balance == 0 || balance > s.capacity() { return false }
+    let actual = h
+    for j in 0u16..37u16 {
+        let slot = pocket_slot(j)
+        if slot == source { continue }
+        let old = marrow.WorldRead.player_slot_get(pid, slot)
+        if old.amount != 1 || (!g.devices.contains(old.key.bits) && !is_gadget(old.key.bits)) { continue }
+        let request = device_request(old.key.bits, s.rate())
+        if request == 0 { continue }
+        let .Some(device) = read_item(old) else { continue }
+        let cap = limit(g.devices, device)
+        let moved = transfer_item(mut device, cap, std.num.min(balance, request), false)
+        if moved == 0 { continue }
+        let .Some(credit) = device.live() else { continue }
+        if !supply.set_energy(balance - moved, s.capacity()) { break }
+        let .Some(debit) = supply.live() else { break }
+        if !replace_one(pid, source, actual, debit) { break }
+        if !replace_one(pid, slot, old, credit) {
+            if !replace_one(pid, source, debit, actual) { marrow.Core.log(.Error, "Powah battery rollback failed") }
+            break
+        }
+        actual = debit
+        balance -= moved
+        if balance == 0 { break }
+    }
+    balance != 0
+}
+
+pub fn Grid.portable_power(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let scan = g.now % 10 == 0
+    if !scan && g.active_packs.len() == 0 { return }
+    let players = [0u32; 1024]
+    let count = marrow.WorldRead.player_list(mut players)
+    if scan { g.active_packs.clear() }
+    for j in 0u64..std.num.min(count.to_u64(), 1024u64) {
+        let pid = players[j]
+        if !scan && !g.active_packs.contains(pid) { continue }
+        let _ = g.active_packs.remove(pid)
+        let .Some(v) = marrow.WorldRead.player_vitals(pid) else { continue }
+        if v.game_mode == marrow.GAME_MODE_SPECTATOR || v.health <= 0.0 || (v.flags & marrow.PLAYER_FLAG_DEAD) != 0 { continue }
+        for k in 0u16..37u16 {
+            let slot = pocket_slot(k)
+            let h = marrow.WorldRead.player_slot_get(pid, slot)
+            if h.amount != 1 || h.aux_val == 0 { continue }
+            let .Some(tier) = battery_tier(h.key.bits) else { continue }
+            if g.recharge(pid, slot, tier, h) { let _ = g.active_packs.insert(pid, true) }
+        }
+    }
+}

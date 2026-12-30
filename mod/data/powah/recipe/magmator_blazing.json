@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "MMM",
+    "CDC",
+    "MUM"
+  ],
+  "key": {
+    "C": "powah:capacitor_blazing",
+    "D": "powah:dielectric_casing",
+    "M": "powah:crystal_blazing",
+    "U": "powah:magmator_hardened"
+  },
+  "result": {
+    "id": "powah:magmator_blazing",
+    "count": 1
+  }
+}

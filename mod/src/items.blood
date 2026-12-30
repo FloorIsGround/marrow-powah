@@ -178,6 +178,8 @@ pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, t
         if slot == 0 { return .None }
         return .Some(plain_input(1))
     }
+    if s.kind == TRANSMITTER { return if a.bound_to() is .Some(_) { .Some(plain_input(1)) } else { .None } }
+    if s.kind == REACTOR && slot != 0 { return reactor_input(slot, a.id, token, dim) }
     if s.kind == FURNATOR && slot == 1 {
         let .Some(f) = marrow.WorldRead.item_fuel_info(dim, a.id, token) else { return .None }
         let price = fuel_fe(f.burn_ticks)

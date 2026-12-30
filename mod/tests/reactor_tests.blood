@@ -1,0 +1,152 @@
+namespace powah
+
+priv fn sample_core(tier: u8) -> Unit {
+    let u = unit(pos(0, 15, 80, 15), spec(REACTOR, tier), 0)
+    u.section = CORE
+    u.loaded = true
+    u.controller = 0
+    u.fluid = 1000
+    let fuel = plain_input(64)
+    fuel.fuel = 1600
+    u.put(1, item(prim.id_hash_full("powah:uraninite"), 16), plain_input(64))
+    u.put(2, item(prim.id_hash_full("minecraft:coal"), 2), fuel)
+    u.put(3, item(prim.id_hash_full("minecraft:redstone"), 2), plain_input(64))
+    u.put(4, item(prim.id_hash_full("powah:dry_ice"), 2), plain_input(64))
+    move u
+}
+
+test "all seven tiers follow measured start and fully cooled production" {
+    let first = [3806u64, 15257, 38154, 152644, 381624, 1526498, 7632395]
+    let later = [23337u64, 93505, 233799, 935153, 2337478, 9348232, 46731963]
+    for tier in 0u8..TIER_COUNT {
+        let u = sample_core(tier)
+        for tick in 1u64..101u64 {
+            let stored = u.charge
+            u.react()
+            assert u.sane() && u.charge == stored + u.output && u.output <= u.s.output()
+            if tick == 1 { assert u.charge == 0 && u.reaction.fuel == 100 * FUEL_UNIT }
+            if tick == 20 { assert u.charge == first[tier.to_u64()] }
+        }
+        assert u.charge == later[tier.to_u64()]
+        assert u.reaction.carbon == 1501 && u.reaction.heat == 30 && u.reaction.coolant == 710
+        assert u.reaction.redstone == 16 && u.fluid == 1000 && u.slots[1].count == 6
+        let assert .Some(d) = parse_display(draw_state(8, u).view_of())
+        assert d.reaction == u.reaction && d.charge == u.charge
+    }
+}
+
+test "water is required for solid cooling and automatic mode has hysteresis" {
+    let u = sample_core(0)
+    u.fluid = 0
+    for _ in 0u64..140u64 { u.react() }
+    assert u.reaction.heat == 140 && u.reaction.coolant == 712
+    u.fluid = 1000
+    u.react()
+    assert u.reaction.heat == 139
+    u.reaction.mode = REACTOR_AUTO
+    u.charge = 250000
+    let fuel = u.reaction.fuel
+    u.react()
+    assert u.reaction.holding && u.output == 0
+    u.charge = 175001
+    u.react()
+    assert u.charge == 175001 && u.reaction.holding && u.reaction.fuel == fuel
+    u.charge = 175000
+    u.react()
+    u.react()
+    assert !u.reaction.holding && u.charge > 175000
+    u.reaction.mode = REACTOR_OFF
+    let stop = u.charge
+    u.react()
+    assert u.charge == stop && u.output == 0
+}
+
+priv fn assemble_test(mut g: Grid, base: Pos) -> u64 {
+    for n in 0u8..36u8 {
+        let p = section_pos(base, build_order(n))
+        let _ = add_test(mut g, REACTOR, 0, p.x, p.y, p.z, 0)
+    }
+    g.topology()
+    g.index.lookup(base) ?? NO_TICK
+}
+
+test "six outlets debit exactly one core including a cable that touches two outlets" {
+    let g = grid()
+    let base = pos(0, 15, 80, 15)
+    let k = assemble_test(mut g, base)
+    assert g.members.len() == 36 && g.members[k].section == CORE
+    g.members[k].charge = 1534
+    let count = 0u32
+    for i in 0u64..36u64 {
+        assert g.core(i) == .Some(k)
+        if g.members[i].socket() {
+            count += 1
+            assert g.balance(i).fe == 1534 && g.allow(i, false, 4) == 1000
+        } else { assert g.allow(i, false, 4) == 0 }
+    }
+    assert count == 6
+    let wire = add_test(mut g, CABLE, 6, 15, 79, 15, 0)
+    let _ = add_test(mut g, CABLE, 6, 16, 79, 15, 0)
+    g.topology()
+    let spend = g.plan(wire, false, 4, 12000)
+    assert spend.paid == 1534 && spend.slices.len() == 2
+    g.commit_allocation(wire, false, 4, spend)
+    assert g.members[k].charge == 0
+    assert g.plan(wire, false, 1, 1).paid == 0
+    for i in 0u64..36u64 { assert g.members[i].charge == 0 }
+}
+
+test "no power with a missing or wrong-tier wall, no second inventory after reassembly or reload" {
+    let g = grid()
+    let base = pos(0, 15, 80, 15)
+    let k = assemble_test(mut g, base)
+    let filling = sample_core(0)
+    filling.react()
+    filling.react()
+    g.members[k] = move filling
+    let fuel = g.members[k].reaction
+    let energy = g.members[k].charge
+    let wall = section_pos(base, 36)
+    let assert .Some(j) = g.live(wall)
+    g.members[j].loaded = false
+    g.topology()
+    assert g.core(k) is .None && g.allow(k, false, 1) == 0
+    g.members[k].react()
+    assert g.members[k].reaction == fuel
+    g.erase(j)
+    let wrong = add_test(mut g, REACTOR, 1, wall.x, wall.y, wall.z, 0)
+    g.topology()
+    assert g.core(k) is .None && g.core(wrong) is .None
+    g.erase(wrong)
+    let back = add_test(mut g, REACTOR, 0, wall.x, wall.y, wall.z, 0)
+    g.topology()
+    assert g.core(back) == .Some(k) && g.balance(k).fe == energy
+    let assert .Some(h) = restore(snapshot(g).view_of())
+    assert h.members[k].reaction == fuel && h.members[k].controller == NO_TICK
+    for i in 0u64..h.members.len() { h.members[i].loaded = true }
+    h.topology()
+    assert h.core(back) == .Some(k) && h.balance(k).fe == energy && h.members[k].slots[1].count == 14
+    h.members[back].charge = 1
+    assert !h.members[back].sane()
+}
+
+test "reject malformed reaction, forged state on an outer block and unauthorized channel mount changes" {
+    let u = sample_core(5)
+    u.react()
+    let payload = draw_state(99, u)
+    for n in 0u64..payload.len() { assert parse_display(payload[0u64..n]) is .None }
+    payload[90] = 7
+    assert parse_display(payload.view_of()) is .None
+    u.section = 33
+    assert !u.sane()
+    let gate = unit(u.p, spec(GATE, 2), 3)
+    let open = gate.sides
+    gate.toggle(4)
+    assert gate.sides == open
+    for _ in 0u32..3u32 { gate.toggle(3) }
+    assert gate.sides == 0xFFF
+    let assert .Some(d) = parse_display(draw_state(4, gate).view_of())
+    assert d.mount == 3
+    gate.toggle(3)
+    assert gate.sides == open
+}

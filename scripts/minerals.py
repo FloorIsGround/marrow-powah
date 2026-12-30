@@ -33,7 +33,7 @@ def loot(name):
 def veins():
     features = []
     for suffix, bottom, top, size, attempts in (
-        ("_poor", -16, 96, 6, 6), ("", -48, 48, 5, 5), ("_dense", -60, 8, 4, 3)
+        ("_poor", -64, 64, 5, 8), ("", -64, 20, 4, 6), ("_dense", -64, 0, 3, 3)
     ):
         name = "uraninite_ore" + suffix
         targets = []

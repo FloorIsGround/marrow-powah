@@ -40,26 +40,112 @@ pub fn hand_slot(pid: u32, hand: u8) -> Option<u16> needs { marrow.WorldRead } {
     if selected < 9 { .Some(selected.to_u16()) } else { .None }
 }
 
-pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
-    let e = marrow.Core.event_context()
-    if e.player_id == 0 || !marrow.event_is_plain_item_use(e) || battery_tier(e.item_hash) is .None { return }
-    if (e.flags & 1) == 0 { return }
-    let pid = e.player_id
-    let .Some(slot) = hand_slot(pid, e.hand) else { return }
-    let before = marrow.WorldRead.player_slot_get(pid, slot)
-    if before.key.bits != e.item_hash || before.amount != 1 || before.aux_val != e.meta_id.to_u64() { return }
-    let .Some(a) = read_item(before) else { return }
-    let on = !a.charging()
-    if !a.charging_set(on) { return }
-    let .Some(after) = a.live() else { return }
-    marrow.Core.cancel_event()
-    if replace_one(pid, slot, before, after) {
-        feedback(pid, if on { "Charging enabled" } else { "Charging disabled" })
-        if marrow.state_claim_server<Grid>(grid) is .Some(lease) {
-            let _ = lease.value.active_packs.insert(pid, true)
-            marrow.state_release(move lease)
+@derive(Copy, Eq)
+pub struct Switch {
+    pub pid: u32
+    pub slot: u16
+    pub id: u64
+    pub meta: u32
+    pub hi: u64
+    pub lo: u64
+    pub entity: u64
+    pub target_hi: u64
+    pub target_lo: u64
+}
+
+pub fn wrench_use(e: marrow.EventContext) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if e.hand != 0 || (e.flags & 1) == 0 || e.player_id == 0 || (e.flags & marrow.EV_FLAG_USE_FIRST) == 0 { return }
+    let p = pos(e.dim, e.x, e.y, e.z)
+    if !reachable(e.player_id, p) { return }
+    let .Some(slot) = hand_slot(e.player_id, e.hand) else { return }
+    if marrow.WorldRead.player_slot_get(e.player_id, slot).key.bits != e.item_hash { return }
+    let .Some(state) = p.state() else { return }
+    let .Some(id) = block_id(state) else { return }
+    if identify(id) is .None { return }
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    if lease.value.live(p) is .Some(i) {
+        marrow.Core.cancel_event()
+        if lease.value.members[i].accessible(e.player_id) && lease.value.members[i].block == id {
+            let _ = marrow.WorldWrite.player_break_block_later(e.player_id, p.dim, p.x, p.y, p.z)
         }
     }
+    marrow.state_release(move lease)
+}
+
+pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let e = marrow.Core.event_context()
+    if e.item_hash == prim.id_hash_full("powah:wrench") { wrench_use(e); return }
+    if e.player_id == 0 || marrow.event_is_synthetic(e) || !marrow.event_is_plain_item_use(e) { return }
+    if e.item_hash == prim.id_hash_full("powah:book") {
+        let .Some(slot) = hand_slot(e.player_id, e.hand) else { return }
+        let held = marrow.WorldRead.player_slot_get(e.player_id, slot)
+        if held.key.bits == e.item_hash && held.amount == 1 && held.aux_val == e.meta_id.to_u64() {
+            marrow.Core.cancel_event()
+            let _ = marrow.Net.send_player(e.player_id, marrow.channel_hash(CHANNEL_BOOK), [1u8])
+        }
+        return
+    }
+    if !card(e.item_hash) && e.item_hash != prim.id_hash_full("powah:charged_snowball")
+        && ((e.flags & 1) == 0 || battery_tier(e.item_hash) is .None) { return }
+    queue_use(e.player_id, e.hand, e.item_hash, e.meta_id, ai.ENTITY_NULL, (0, 0))
+}
+
+pub fn on_entity_interact() needs { marrow.WorldRead, marrow.Core } {
+    let .Some(ev) = marrow.WorldRead.entity_interact_event() else { return }
+    if ev.player_id == 0 || ev.target_id.bits == 0 || ev.item_count <= 0 || !capture_item(ev.item_hash)
+        || transformed_item(ev.item_hash, ev.target_type_hash) == 0
+        || (ev.flags & marrow.ENTITY_INTERACT_FLAG_TARGET_LIVING) == 0 { return }
+    let .Some(uuid) = marrow.WorldRead.entity_uuid(ev.target_id) else { return }
+    queue_use(ev.player_id, ev.hand, ev.item_hash, ev.item_meta_id, ev.target_id, uuid)
+}
+
+priv fn queue_use(pid: u32, hand: u8, id: u64, meta: u32, entity: ai.EntityId, identity: (u64, u64))
+    needs { marrow.WorldRead, marrow.Core } {
+    let .Some(slot) = hand_slot(pid, hand) else { return }
+    let before = marrow.WorldRead.player_slot_get(pid, slot)
+    if before.key.bits != id || before.amount < 1 || before.amount > 99 || before.aux_val != meta.to_u64() { return }
+    let .Some((hi, lo)) = marrow.WorldRead.player_uuid(pid) else { return }
+    let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
+    defer marrow.state_release(move lease)
+    marrow.Core.cancel_event()
+    if lease.value.switches.len() >= 1024 { return }
+    for old in lease.value.switches { if old.pid == pid { return } }
+    lease.value.switches.push(Switch { pid, slot, id, meta, hi, lo,
+        entity: entity.bits, target_hi: identity.0, target_lo: identity.1 })
+}
+
+// A vanilla use call still owns the old ItemStack. Commit after the hook
+// returns, rechecking the same player, hand and component-bearing stack.
+pub fn Grid.change_modes(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    for j in 0u64..g.switches.len() {
+        let pending = g.switches[j]
+        let pid = pending.pid
+        if marrow.WorldRead.player_uuid(pid) != .Some((pending.hi, pending.lo))
+            || (pending.slot != 40 && marrow.WorldRead.player_selected_slot(pid.to_u64()) != pending.slot.to_u32()) { continue }
+        let before = marrow.WorldRead.player_slot_get(pid, pending.slot)
+        if before.key.bits != pending.id || before.aux_val != pending.meta.to_u64() || before.amount < 1 || before.amount > 99 { continue }
+        let .Some(v) = marrow.WorldRead.player_vitals(pid) else { continue }
+        if v.game_mode == marrow.GAME_MODE_SPECTATOR || v.health <= 0.0 || (v.flags & marrow.PLAYER_FLAG_DEAD) != 0 { continue }
+        if pending.entity != 0 { capture(pending, before); continue }
+        if card(pending.id) {
+            bind_card(pid, pending.slot, before, Frequency { hi: pending.hi, lo: pending.lo, channel: 0 })
+            continue
+        }
+        if pending.id == prim.id_hash_full("powah:charged_snowball") {
+            if g.snowball is .Some(def) { throw_snowball(def, pid, pending.slot, before, v.game_mode == marrow.GAME_MODE_CREATIVE) }
+            continue
+        }
+        if before.amount != 1 { continue }
+        let .Some(a) = read_item(before) else { continue }
+        let on = !a.charging()
+        if !a.charging_set(on) { continue }
+        let .Some(after) = a.live() else { continue }
+        if replace_one(pid, pending.slot, before, after) {
+            feedback(pid, if on { "Charging enabled" } else { "Charging disabled" })
+            let _ = g.active_packs.insert(pid, true)
+        }
+    }
+    g.switches.clear()
 }
 
 pub fn pocket_slot(i: u16) -> u16 { if i == 36 { 40 } else { i } }

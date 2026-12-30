@@ -1,0 +1,169 @@
+{
+  "variants": {
+    "section=0": {
+      "model": "powah:block/reactor_spirited"
+    },
+    "section=1": {
+      "model": "powah:block/reactor_spirited_1"
+    },
+    "section=2": {
+      "model": "powah:block/reactor_spirited_2"
+    },
+    "section=3": {
+      "model": "powah:block/reactor_spirited_3"
+    },
+    "section=4": {
+      "model": "powah:block/reactor_spirited_4"
+    },
+    "section=5": {
+      "model": "powah:block/reactor_spirited_5"
+    },
+    "section=6": {
+      "model": "powah:block/reactor_spirited_6"
+    },
+    "section=7": {
+      "model": "powah:block/reactor_spirited_7"
+    },
+    "section=8": {
+      "model": "powah:block/reactor_spirited_8"
+    },
+    "section=9": {
+      "model": "powah:block/reactor_spirited_9"
+    },
+    "section=10": {
+      "model": "powah:block/reactor_spirited_10"
+    },
+    "section=11": {
+      "model": "powah:block/reactor_spirited_11"
+    },
+    "section=12": {
+      "model": "powah:block/reactor_spirited_12"
+    },
+    "section=13": {
+      "model": "powah:block/reactor_spirited_13"
+    },
+    "section=14": {
+      "model": "powah:block/reactor_spirited_14"
+    },
+    "section=15": {
+      "model": "powah:block/reactor_spirited_15"
+    },
+    "section=16": {
+      "model": "powah:block/reactor_spirited_16"
+    },
+    "section=17": {
+      "model": "powah:block/reactor_spirited_17"
+    },
+    "section=18": {
+      "model": "powah:block/reactor_spirited_18"
+    },
+    "section=19": {
+      "model": "powah:block/reactor_spirited_19"
+    },
+    "section=20": {
+      "model": "powah:block/reactor_spirited_20"
+    },
+    "section=21": {
+      "model": "powah:block/reactor_spirited_21"
+    },
+    "section=22": {
+      "model": "powah:block/reactor_spirited_22"
+    },
+    "section=23": {
+      "model": "powah:block/reactor_spirited_23"
+    },
+    "section=24": {
+      "model": "powah:block/reactor_spirited_24"
+    },
+    "section=25": {
+      "model": "powah:block/reactor_spirited_25"
+    },
+    "section=26": {
+      "model": "powah:block/reactor_spirited_26"
+    },
+    "section=27": {
+      "model": "powah:block/reactor_spirited_27"
+    },
+    "section=28": {
+      "model": "powah:block/reactor_spirited_28"
+    },
+    "section=29": {
+      "model": "powah:block/reactor_spirited_29"
+    },
+    "section=30": {
+      "model": "powah:block/reactor_spirited_30"
+    },
+    "section=31": {
+      "model": "powah:block/reactor_spirited_31"
+    },
+    "section=32": {
+      "model": "powah:block/reactor_spirited_32"
+    },
+    "section=33": {
+      "model": "powah:block/reactor_spirited_33"
+    },
+    "section=34": {
+      "model": "powah:block/reactor_spirited_34"
+    },
+    "section=35": {
+      "model": "powah:block/reactor_spirited_35"
+    },
+    "section=36": {
+      "model": "powah:block/reactor_spirited_36"
+    },
+    "section=37": {
+      "model": "powah:block/reactor_spirited_37"
+    },
+    "section=38": {
+      "model": "powah:block/reactor_spirited_38"
+    },
+    "section=39": {
+      "model": "powah:block/reactor_spirited_39"
+    },
+    "section=40": {
+      "model": "powah:block/reactor_spirited_40"
+    },
+    "section=41": {
+      "model": "powah:block/reactor_spirited_41"
+    },
+    "section=42": {
+      "model": "powah:block/reactor_spirited_42"
+    },
+    "section=43": {
+      "model": "powah:block/reactor_spirited_43"
+    },
+    "section=44": {
+      "model": "powah:block/reactor_spirited_44"
+    },
+    "section=45": {
+      "model": "powah:block/reactor_spirited_45"
+    },
+    "section=46": {
+      "model": "powah:block/reactor_spirited_46"
+    },
+    "section=47": {
+      "model": "powah:block/reactor_spirited_47"
+    },
+    "section=48": {
+      "model": "powah:block/reactor_spirited_48"
+    },
+    "section=49": {
+      "model": "powah:block/reactor_spirited_49"
+    },
+    "section=50": {
+      "model": "powah:block/reactor_spirited_50"
+    },
+    "section=51": {
+      "model": "powah:block/reactor_spirited_51"
+    },
+    "section=52": {
+      "model": "powah:block/reactor_spirited_52"
+    },
+    "section=53": {
+      "model": "powah:block/reactor_spirited_53"
+    },
+    "section=54": {
+      "model": "powah:block/reactor_spirited_54"
+    }
+  }
+}

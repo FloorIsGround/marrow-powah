@@ -29,15 +29,18 @@ pub fn Unit.intact(u: Unit) -> bool needs { marrow.WorldRead } {
 
 pub fn Spec.liquid(s: Spec) -> u64 {
     if s.kind == MAGMATOR { return prim.id_hash_full("minecraft:lava") }
-    if s.kind == THERMO { return prim.id_hash_full("minecraft:water") }
+    if s.kind == THERMO || s.kind == REACTOR { return prim.id_hash_full("minecraft:water") }
     0
 }
 
+pub fn Spec.tank(s: Spec) -> u64 { if s.kind == REACTOR { 1000 } else { MAX_TANK } }
+
 pub fn Spec.access(s: Spec, domain: u64) -> u8 {
+    if s.personal() && domain == marrow.PORT_DOMAIN_ITEM { return 0 }
     if domain == marrow.PORT_DOMAIN_ITEM && s.slots() > 0 { return marrow.PORT_ACCESS_BOTH }
     if domain == marrow.PORT_DOMAIN_FLUID && s.liquid() != 0 { return marrow.PORT_ACCESS_INSERT }
     if domain != marrow.PORT_DOMAIN_ENERGY { return 0 }
-    if s.kind == CABLE || s.kind == CELL { return marrow.PORT_ACCESS_BOTH }
+    if s.kind == CABLE || s.kind == CELL || s.shared() { return marrow.PORT_ACCESS_BOTH }
     if s.can_receive() { return marrow.PORT_ACCESS_INSERT }
     if s.can_send() { return marrow.PORT_ACCESS_EXTRACT }
     0
@@ -45,7 +48,8 @@ pub fn Spec.access(s: Spec, domain: u64) -> u8 {
 
 pub fn Spec.advertised(s: Spec, domain: u64) -> i64 {
     if domain == marrow.PORT_DOMAIN_ITEM { return s.slots().to_i64() * 99 }
-    if domain == marrow.PORT_DOMAIN_FLUID { return MAX_TANK.to_i64() * marrow.PORT_FLUID_UNITS_PER_MB }
+    if domain == marrow.PORT_DOMAIN_FLUID { return s.tank().to_i64() * marrow.PORT_FLUID_UNITS_PER_MB }
+    if s.shared() { return MAX_CHANNEL_FE.to_i64() }
     if s.kind == CABLE { return s.rate().to_i64() }
     s.capacity().to_i64()
 }
@@ -63,22 +67,25 @@ pub fn Unit.disconnect(mut u: Unit) needs { marrow.WorldWrite } {
 pub fn Unit.publish(u: Unit) needs { marrow.WorldWrite } {
     if !u.registered || !u.loaded || u.retire { return }
     let p = u.p
-    if u.s.capacity() != 0 {
+    if (u.s.capacity() != 0 || u.s.shared()) && (u.s.kind != REACTOR || u.socket()) {
+        let stored = if u.s.shared() || (u.s.kind == REACTOR && u.section != CORE) { u.gauge.fe } else { u.charge }
         let _ = marrow.WorldWrite.port_sync_state(p.dim, p.x, p.y, p.z, prim.FACE_NONE, marrow.PORT_DOMAIN_ENERGY,
-            marrow.PORT_ENERGY_RESOURCE_HASH, 0, u.charge.to_i64())
+            marrow.PORT_ENERGY_RESOURCE_HASH, 0, stored.to_i64())
     }
     let fluid = u.s.liquid()
     if fluid != 0 {
         let _ = marrow.WorldWrite.port_sync_state(p.dim, p.x, p.y, p.z, prim.FACE_NONE, marrow.PORT_DOMAIN_FLUID,
-            fluid, 0, u.fluid.to_i64() * marrow.PORT_FLUID_UNITS_PER_MB)
+            fluid, 0, (if u.s.kind == REACTOR && u.section != CORE { u.tank_view } else { u.fluid }).to_i64() * marrow.PORT_FLUID_UNITS_PER_MB)
     }
 }
 
 pub fn Unit.connect(mut u: Unit) -> bool needs { marrow.WorldWrite } {
     if !u.loaded || u.retire { return false }
+    if u.s.kind == REACTOR && u.controller == NO_TICK { return false }
     if u.registered { return true }
     let p = u.p
     for domain in 0u64..3u64 {
+        if u.s.kind == REACTOR && domain == marrow.PORT_DOMAIN_ENERGY && !u.socket() { continue }
         let access = u.s.access(domain)
         if access == 0 { continue }
         if !marrow.WorldWrite.port_register(p.dim, p.x, p.y, p.z, prim.FACE_NONE, domain, access, u.s.advertised(domain))

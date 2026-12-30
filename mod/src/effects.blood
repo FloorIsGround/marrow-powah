@@ -1,9 +1,9 @@
 namespace powah
 
-// Only positions, registered item IDs and the tier colour reach viewers.
+// Only positions, item IDs, tier colour and coarse progress reach viewers.
 // Neither item components nor owner metadata are part of this channel.
-pub const CHANNEL_EFFECT: str = "powah:orb_v1"
-pub const EFFECT_BYTES: u64 = 84
+pub const CHANNEL_EFFECT: str = "powah:orb_v2"
+pub const EFFECT_BYTES: u64 = 85
 
 @derive(Eq)
 pub struct Effect {
@@ -16,10 +16,11 @@ pub struct Effect {
     pub ids: [u64; 6]
     pub life: u8
     pub result: bool
+    pub progress: u8
 }
 
 pub fn no_effect(p: Pos) -> Effect {
-    Effect { p, to: p, tier: 0, mount: 0, count: 0, kind: 0, ids: [0u64; 6], life: 0, result: false }
+    Effect { p, to: p, tier: 0, mount: 0, count: 0, kind: 0, ids: [0u64; 6], life: 0, result: false, progress: 0 }
 }
 
 pub fn Grid.effect(g: Grid, i: u64) -> Effect {
@@ -34,7 +35,14 @@ pub fn Grid.effect(g: Grid, i: u64) -> Effect {
             fx.count += 1
             if k == 0 { fx.result = true; break }
         }
-        if fx.count > 0 { fx.kind = ORB; fx.life = 35 }
+        if fx.count > 0 {
+            fx.kind = ORB
+            fx.life = 35
+            let u = g.members[i]
+            if fx.result { fx.progress = 100 }
+            else if u.piece > 0 { fx.progress = (std.num.min(u.credit, u.piece) * 100 / u.piece).to_u8() }
+            else if infusion(u) is .None { fx.progress = 255 }
+        }
     } else if g.members[i].s.kind == ROD && g.members[i].output > 0 {
         let link = g.members[i].link
         if link < g.members.len() && g.members[link].s.kind == ORB && g.members[link].loaded {
@@ -57,6 +65,7 @@ pub fn effect_packet(fx: Effect) -> Vec<u8> {
     b.push_byte(fx.count | (if fx.result { 0x80u8 } else { 0u8 }))
     encode_position(mut b, fx.to)
     for j in 0u64..6u64 { b.push_u64_le(fx.ids[j]) }
+    b.push_byte(fx.progress)
     std.bytes.Bytes.into_vec(move b)
 }
 
@@ -70,6 +79,9 @@ pub fn effect_from(src: [u8]) -> Option<Effect> {
     fx.count = src[19] & 0x7F
     fx.result = (src[19] & 0x80) != 0
     fx.to = decode_position(src, 20)
+    fx.progress = src[84]
+    if fx.kind != ORB && fx.progress != 0 { return .None }
+    if fx.kind == ORB && (fx.result != (fx.progress == 100) || (fx.progress > 100 && fx.progress != 255)) { return .None }
     if !p.valid() || fx.tier >= TIER_COUNT || fx.mount >= 6 || fx.count > 6 || !p.within_orb(fx.to) { return .None }
     if fx.kind == ROD {
         if p == fx.to || fx.count != 0 || fx.result { return .None }

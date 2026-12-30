@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "OXO",
+    "XEX",
+    "OXO"
+  ],
+  "key": {
+    "E": "powah:ender_core",
+    "O": "minecraft:obsidian",
+    "X": "powah:energy_cable_starter"
+  },
+  "result": {
+    "id": "powah:ender_gate_starter",
+    "count": 4
+  }
+}

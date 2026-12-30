@@ -11,7 +11,7 @@ pub struct Binding {
 
 pub fn unbound() -> Binding { Binding { epoch: 0, seq: 0 } }
 
-pub fn Spec.feeds(s: Spec) -> bool { s.kind == ORB || s.kind == FURNATOR }
+pub fn Spec.feeds(s: Spec) -> bool { s.kind == ORB || s.kind == FURNATOR || s.kind == REACTOR }
 
 pub fn Unit.unbind(mut u: Unit) needs { marrow.WorldWrite } {
     if !u.s.feeds() { return }
@@ -27,6 +27,7 @@ pub fn Unit.unbind(mut u: Unit) needs { marrow.WorldWrite } {
 pub fn published_spec(u: Unit, slot: u64) -> Option<marrow.PublishedSlotSpec> {
     if slot >= u.slots.len() || !u.s.feeds() || !u.loaded || u.retire { return .None }
     if u.s.kind == FURNATOR && slot != 1 { return .None }
+    if u.s.kind == REACTOR && (slot == 0 || u.section != CORE || u.controller == NO_TICK) { return .None }
     let hash = u.slots[slot].id
     let count = u.slots[slot].count.to_u32()
     let limit = u.slot_limit(slot).to_u32()
@@ -40,6 +41,13 @@ pub fn published_spec(u: Unit, slot: u64) -> Option<marrow.PublishedSlotSpec> {
     if u.s.kind == ORB {
         if slot == 0 { spec.extract_mask = marrow.PUBLISHED_FACE_MASK_ALL }
         else if u.slots[0].count == 0 { spec.insert_mask = marrow.PUBLISHED_FACE_MASK_ALL }
+    } else if u.s.kind == REACTOR {
+        let default_id = match slot {
+            1 => "powah:uraninite", 2 => "minecraft:coal", 3 => "minecraft:redstone", _ => "powah:dry_ice",
+        }
+        spec.flags = marrow.PUBLISHED_SLOT_FILTERED
+        spec.filter_item_hash = if hash == 0 { prim.id_hash_full(default_id) } else { hash }
+        spec.insert_mask = marrow.PUBLISHED_FACE_MASK_ALL
     } else {
         spec.flags = marrow.PUBLISHED_SLOT_FILTERED
         if hash == 0 || u.inputs[slot].fuel != 0 {
@@ -104,7 +112,7 @@ pub fn Grid.drain_vanilla(mut g: Grid) needs { marrow.WorldWrite, marrow.WorldRe
             let p = pos(d.dim, d.x, d.y, d.z)
             let .Some(i) = g.live(p) else { continue }
             if g.members[i].accept_vanilla(d) {
-                if g.members[i].s.kind == FURNATOR { g.reclassify(i) }
+                if g.members[i].s.kind is FURNATOR | REACTOR { g.reclassify(i) }
                 g.dirty = true
             }
         }

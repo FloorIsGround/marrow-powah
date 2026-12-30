@@ -1,6 +1,7 @@
 namespace powah
 
 pub struct Client {
+    pub book: Reader
     pub d: Display
     pub next: u64
     pub open: bool
@@ -9,10 +10,15 @@ pub struct Client {
     pub angle: u16
 }
 
-pub fn client() -> Client { Client { d: display(), next: 0, open: false, settings: false, effects: [], angle: 0 } }
+pub fn client() -> Client { Client { book: reader(), d: display(), next: 0, open: false, settings: false, effects: [], angle: 0 } }
 
 pub fn on_net_s2c() needs { marrow.Core, marrow.Net } {
     let .Some(lease) = marrow.state_claim_client<Client>(client) else { return }
+    let signal = [0u8; 2]
+    for _ in 0u8..8u8 {
+        let .Some((_, size)) = marrow.Net.recv(marrow.channel_hash(CHANNEL_BOOK), mut signal) else { break }
+        if size == 1 && signal[0] == 1 { lease.value.book.requested = true }
+    }
     let data = Vec.filled<u8>(MAX_UI_BYTES + 1, 0)
     for _ in 0u64..32u64 {
         let .Some((_, size)) = marrow.Net.recv(marrow.channel_hash(CHANNEL_DISPLAY), mut data.view_of_mut()) else { break }
@@ -24,7 +30,7 @@ pub fn on_net_s2c() needs { marrow.Core, marrow.Net } {
         }
         lease.value.d = move d
     }
-    let raw = [0u8; 84]
+    let raw = [0u8; 85]
     for _ in 0u64..128u64 {
         let .Some((_, size)) = marrow.Net.recv(marrow.channel_hash(CHANNEL_EFFECT), mut raw) else { break }
         if size.to_u64() != EFFECT_BYTES { continue }
@@ -37,6 +43,12 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Ui } {
     let visible = marrow.Ui.gui_screen_id() == MENU.to_u32()
     let .Some(lease) = marrow.state_claim_client<Client>(client) else { return }
     lease.value.effect_age()
+    if lease.value.book.requested {
+        lease.value.book.requested = false
+        if !marrow.Ui.gui_screen_open() && marrow.Ui.open_local_screen_ex(BOOK, marrow.SCREEN_FLAG_NO_OVERLAYS) {
+            lease.value.book.announce = true
+        }
+    }
     if visible && marrow.Input.action_just_pressed(marrow.ACTION_INVENTORY) { let _ = marrow.Ui.close_local_screen() }
     if !visible && lease.value.open { lease.value.d = display(); lease.value.settings = false }
     lease.value.open = visible

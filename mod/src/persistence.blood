@@ -5,7 +5,7 @@ namespace powah
 // missing or damaged page disables the grid until an operator restores it.
 pub const WORLD_RECORD: u64 = 0x504F_5741_4847_3031
 pub const GRID_SCHEMA: u64 = 0x504F_5741_4844_3031
-pub const GRID_VERSION: u32 = 1
+pub const GRID_VERSION: u32 = 3
 pub const MAX_UNITS: u64 = 131072
 pub const MAX_SNAPSHOT: u64 = 134217728
 priv const CHUNK_BYTES: u64 = 524288
@@ -45,16 +45,43 @@ pub fn decode_stack(src: [u8], mut offset: u64) -> Option<Stack> {
     .Some(move a)
 }
 
+pub fn encode_frequency(mut b: std.bytes.Bytes, f: Frequency) {
+    b.push_u64_le(f.hi)
+    b.push_u64_le(f.lo)
+    b.push_byte(f.channel)
+}
+
+pub fn decode_frequency(src: [u8], start: u64) -> Frequency {
+    Frequency { hi: wire.get_u64_le(src, start), lo: wire.get_u64_le(src, start + 8), channel: src[start + 16] }
+}
+
 pub fn Unit.sane(u: Unit) -> bool {
+    if u.s.shared() {
+        if u.frequency.channel >= u.s.channels() || (!u.frequency.bound() && u.frequency.channel != 0) { return false }
+    } else if u.s.kind == TRANSMITTER {
+        if u.frequency.channel != 0 || u.slots.len() != 1 { return false }
+        if u.slots[0].id != 0 && u.slots[0].bound_to() != .Some(u.frequency) { return false }
+    } else if u.frequency != unassigned() { return false }
     if (u.shell_pending && !u.retire) || !u.returns.valid() || !u.p.valid() || !u.s.valid() || u.mount >= 6 || u.sides > 0xFFF || u.signal > 2
-        || u.charge > u.s.capacity() || u.fluid > MAX_TANK || u.credit > u.piece
+        || u.charge > u.s.capacity() || u.fluid > u.s.tank() || u.credit > u.piece
         || (u.credit == 0) != (u.piece == 0) || u.slots.len() != u.s.slots().to_u64() { return false }
     for i in 0u64..u.slots.len() {
         if !u.slots[i].valid() { return false }
-        if u.slots[i].count > 1 && !(u.s.kind == FURNATOR && i == 1) && !(u.s.kind == ORB && i == 0) {
+        if u.slots[i].count > 1 && !(u.s.kind == FURNATOR && i == 1) && !(u.s.kind == ORB && i == 0) && !(u.s.kind == REACTOR && i > 0) {
             return false
         }
     }
+    if u.s.kind == SOLAR && u.returns.count > 0
+        && (u.returns.count != 1 || u.returns.id != prim.id_hash_full("powah:lens_of_ender")) { return false }
+    if u.s.kind == REACTOR {
+        if u.section > 36 || u.phase != 0 || u.piece != 0 || !u.reaction.valid() { return false }
+        if u.section != CORE {
+            if u.charge != 0 || u.fluid != 0 || u.reaction != cold() { return false }
+            for j in 0u64..u.slots.len() { if u.slots[j].count != 0 { return false } }
+        }
+        return true
+    }
+    if u.section != 0 || u.reaction != cold() { return false }
     if u.s.kind == MAGMATOR { return u.phase <= 1 && u.piece <= 10000 && (u.phase == 1 || u.piece == 0) }
     if u.s.kind == THERMO { return u.phase < 40 && u.piece == 0 }
     if u.phase != 0 || u.fluid != 0 { return false }
@@ -84,6 +111,8 @@ pub fn encode_unit(mut b: std.bytes.Bytes, u: Unit) {
     b.push_u64_le(u.credit)
     b.push_u64_le(u.piece)
     b.push_u64_le(u.fluid)
+    if u.s.kind == REACTOR { b.push_byte(u.section); encode_reaction(mut b, u.reaction) }
+    if u.s.personal() { encode_frequency(mut b, u.frequency) }
     encode_stack(mut b, u.returns)
     for i in 0u64..u.slots.len() { encode_stack(mut b, u.slots[i]) }
 }
@@ -105,6 +134,18 @@ pub fn decode_unit(src: [u8], mut offset: u64) -> Option<Unit> {
     u.piece = wire.get_u64_le(src, offset + 40)
     u.fluid = wire.get_u64_le(src, offset + 48)
     offset += 56
+    if u.s.kind == REACTOR {
+        if offset >= src.len() { return .None }
+        u.section = src[offset]
+        offset += 1
+        let .Some(r) = decode_reaction(src, mut offset) else { return .None }
+        u.reaction = r
+    }
+    if u.s.personal() {
+        if src.len() - offset < 17 { return .None }
+        u.frequency = decode_frequency(src, offset)
+        offset += 17
+    }
     let .Some(back) = decode_stack(src, mut offset) else { return .None }
     u.returns = move back
     for i in 0u64..u.slots.len() {
@@ -124,6 +165,16 @@ pub fn snapshot(g: Grid) -> Vec<u8> {
         encode_unit(mut b, g.members[i])
         if b.view_of().len() > MAX_SNAPSHOT - save.BLOB_HEADER_BYTES { return [] }
     }
+    if g.stores.len() > MAX_CHANNELS || g.accounts.len() != g.stores.len() { return [] }
+    b.push_u64_le(g.stores.len())
+    for k in 0u64..g.stores.len() {
+        let store = g.stores[k]
+        if !store.key.valid() || !store.amount.valid() || g.accounts.lookup(store.key) != .Some(k) { return [] }
+        encode_frequency(mut b, store.key)
+        b.push_u64_le(store.amount.fe)
+        b.push_u64_le(store.amount.cap)
+    }
+    if b.view_of().len() > MAX_SNAPSHOT - save.BLOB_HEADER_BYTES { return [] }
     save.encode_blob(GRID_SCHEMA, GRID_VERSION, b.view_of(), false)
 }
 
@@ -145,6 +196,16 @@ pub fn restore(src: [u8]) -> Option<Grid> {
         let .Some(u) = decode_unit(payload, mut offset) else { return .None }
         if g.index.contains(u.p) { return .None }
         let _ = g.attach(move u)
+    }
+    if payload.len() - offset < 8 { return .None }
+    let stores = wire.get_u64_le(payload, offset)
+    offset += 8
+    if stores > MAX_CHANNELS || payload.len() - offset != 33 * stores { return .None }
+    for _ in 0u64..stores {
+        let key = decode_frequency(payload, offset)
+        let b = Balance { fe: wire.get_u64_le(payload, offset + 17), cap: wire.get_u64_le(payload, offset + 25) }
+        if !g.add_channel(key, b) { return .None }
+        offset += 33
     }
     if offset != payload.len() { return .None }
     g.dirty = false

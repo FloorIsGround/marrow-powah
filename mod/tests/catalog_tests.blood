@@ -5,8 +5,8 @@ test "each machine has an item and an engine hash, each battery advertises its r
     register_content(mut pack)
     let bytes = content.ContentPackBuilder.finish(move pack)
     let assert .Ok(v) = content.ContentPackView.open(bytes.view_of())
-    assert v.count(content.TBL_BLOCK) == 77 && v.count(content.TBL_ITEM) == 106
-    for kind in 1u8..11u8 {
+    assert v.count(content.TBL_BLOCK) == 105 && v.count(content.TBL_ITEM) == 143 && v.count(content.TBL_ENTITY) == 1
+    for kind in 1u8..LAST_KIND + 1 {
         for t in 0u8..TIER_COUNT {
             let s = spec(kind, t)
             if !s.valid() { continue }

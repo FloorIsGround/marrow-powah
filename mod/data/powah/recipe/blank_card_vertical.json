@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "VV"
+  ],
+  "key": {
+    "V": "powah:dielectric_rod"
+  },
+  "result": {
+    "id": "powah:blank_card",
+    "count": 1
+  }
+}

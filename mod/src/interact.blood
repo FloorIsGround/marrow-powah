@@ -9,7 +9,7 @@ pub fn bucket(u: Unit, id: u64) -> u64 {
     let empty_bucket = prim.id_hash_full("minecraft:bucket")
     let full = if u.s.kind == MAGMATOR { prim.id_hash_full("minecraft:lava_bucket") }
         else { prim.id_hash_full("minecraft:water_bucket") }
-    if id == full && u.fluid <= MAX_TANK - 1000 { return empty_bucket }
+    if id == full && u.fluid <= u.s.tank() - 1000 { return empty_bucket }
     if id == empty_bucket && u.fluid >= 1000 { return full }
     0
 }
@@ -76,10 +76,21 @@ pub fn Grid.interact(mut g: Grid, e: marrow.EventContext) needs { marrow.Core, m
     let .Some(i) = g.live(p) else { return }
     if g.members[i].block != e.block_hash { return }
     let s = g.members[i].s
+    if !g.members[i].accessible(e.player_id) {
+        marrow.Core.cancel_event()
+        feedback(e.player_id, "Private channel")
+        return
+    }
     if sneak && wrench && e.hand == 0 {
         marrow.Core.cancel_event()
         let _ = marrow.WorldWrite.player_break_block_later(e.player_id, p.dim, p.x, p.y, p.z)
         return
+    }
+    if s.kind == REACTOR {
+        marrow.Core.cancel_event()
+        let .Some(k) = g.core(i) else { feedback(e.player_id, "Requires 36 matching blocks in a 3 × 4 × 3 shell"); return }
+        if !g.members[k].whole() { return }
+        i = k
     }
     if s.kind == ROD { return }
     if s.kind == CABLE && wrench {
@@ -93,6 +104,16 @@ pub fn Grid.interact(mut g: Grid, e: marrow.EventContext) needs { marrow.Core, m
         return
     }
     marrow.Core.cancel_event()
+    if s.kind == SOLAR && h.key.bits == prim.id_hash_full("powah:lens_of_ender") && g.members[i].returns.id == 0 {
+        let .Some(lens) = read_item(h) else { return }
+        if player.game_mode != marrow.GAME_MODE_CREATIVE && player_move(e.player_id, slot, h, -1, false) != -1 { return }
+        lens.count = 1
+        g.members[i].returns = move lens
+        g.members[i].changed()
+        g.dirty = true
+        feedback(e.player_id, "Lens of Ender installed")
+        return
+    }
     if s.kind == ORB { g.exchange_orb(i, e.player_id, slot, h); return }
     if g.fill_by_hand(i, e.player_id, slot, h, player.game_mode == marrow.GAME_MODE_CREATIVE) { return }
     g.open(i, e.player_id)

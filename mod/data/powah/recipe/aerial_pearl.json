@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "PJP",
+    "JAJ",
+    "PJP"
+  ],
+  "key": {
+    "A": "minecraft:ender_pearl",
+    "J": "minecraft:iron_bars",
+    "P": "powah:dielectric_paste"
+  },
+  "result": {
+    "id": "powah:aerial_pearl",
+    "count": 1
+  }
+}

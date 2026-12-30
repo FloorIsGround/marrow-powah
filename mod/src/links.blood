@@ -24,6 +24,23 @@ pub fn Grid.connections(g: Grid, i: u64) -> u8 {
     mask
 }
 
+// A visual property change can trigger vanilla neighbor lookups even
+// with known shapes. At a column seam wait for both full chunks. This
+// keeps a cable redraw from reloading the line it just disconnected.
+pub fn Pos.safe_redraw(p: Pos) -> bool needs { marrow.WorldRead } {
+    if !p.available() || marrow.WorldRead.heightmap_y(p.dim, marrow.HEIGHTMAP_WORLD_SURFACE, p.x, p.z) is .None {
+        return false
+    }
+    for face in 2u8..6u8 {
+        let q = p.neighbor(face)
+        if q.column() == p.column() { continue }
+        if !q.available() || marrow.WorldRead.heightmap_y(q.dim, marrow.HEIGHTMAP_WORLD_SURFACE, q.x, q.z) is .None {
+            return false
+        }
+    }
+    true
+}
+
 priv fn Unit.show(mut u: Unit, mask: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
     if u.visual == mask { return }
     let p = u.p
@@ -36,11 +53,15 @@ priv fn Unit.show(mut u: Unit, mask: u8) needs { marrow.WorldRead, marrow.WorldW
             let .Some(id) = marrow.WorldRead.block_state_with(next, face_name(face), value) else { return }
             next = id
         }
+    } else if u.s.kind == REACTOR {
+        let .Some(id) = marrow.WorldRead.block_state_with(state, "section", "$mask") else { return }
+        next = id
     } else if u.s.kind == FURNATOR || u.s.kind == MAGMATOR {
         let .Some(id) = marrow.WorldRead.block_state_with(state, "lit", if mask != 0 { "true" } else { "false" })
             else { return }
         next = id
     } else { return }
+    if next != state && !p.safe_redraw() { return }
     if next != state && !marrow.WorldWrite.set_block_flags(p.dim, p.x, p.y, p.z, next, marrow.SET_BLOCK_UPDATE_CLIENTS | marrow.SET_BLOCK_KNOWN_SHAPE) {
         return
     }
@@ -114,10 +135,10 @@ pub fn Grid.export_power(mut g: Grid) needs { marrow.WorldRead, marrow.WorldWrit
                 g.commit_allocation(i, false, side, plan)
             }
         } else {
-            let offer = g.members[i].allowance(false, side, g.now)
+            let offer = g.allow(i, false, side)
             let spent = peer.send(p, offer)
             if spent > 0 {
-                g.members[i].record(false, side, g.now, spent)
+                g.account(i, false, side, spent)
                 g.dirty = true
             }
         }
@@ -125,6 +146,13 @@ pub fn Grid.export_power(mut g: Grid) needs { marrow.WorldRead, marrow.WorldWrit
 }
 
 pub fn Unit.refresh(mut u: Unit) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if u.s.kind == REACTOR {
+        let frame = if u.controller == NO_TICK { 0u8 } else { u.section }
+        if frame > 0 && frame <= 9 {
+            if u.running { frame += 36 } else if u.factor > 0 { frame += 45 }
+        }
+        u.show(frame)
+    }
     if u.s.kind == MAGMATOR || u.s.kind == FURNATOR {
         u.show(if u.running { 1u8 } else { 0u8 })
     }

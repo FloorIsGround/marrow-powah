@@ -3,12 +3,17 @@ namespace powah
 pub const NS: str = "powah"
 
 priv fn add_item(mut pack: content.ContentPackBuilder, path: str, block: bool, stack: u16, capacity: u64) {
+    let options = if path == "wrench" { content.ITEM_USE_FIRST | content.ITEM_CONSUME_USE_ON_CLIENT }
+        else if !block && (capacity > 0 || path == "book" || path == "binding_card" || path == "binding_card_dim" || path == "charged_snowball") {
+            content.ITEM_CONSUME_USE_CLIENT
+        }
+        else { 0u32 }
     pack.add_item_in_tab(NS, path, content.ItemDef {
         id_hash: 0, name_off: 0, name_len: 0, max_stack: stack, durability: 0,
         rarity: content.RARITY_COMMON, category: if block { content.ITEM_BLOCK_ITEM } else { content.ITEM_PLAIN },
         attack_dmg: 0.0, attack_speed: 0.0, mining_speed: 0.0, harvest_tier: 0, enchantability: 0,
         armor_slot: content.ARMOR_NONE, armor_pts: 0.0, toughness: 0.0, knockback_res: 0.0,
-        energy_cap: capacity, nutrition: 0, saturation: 0.0, flags: 0,
+        energy_cap: capacity, nutrition: 0, saturation: 0.0, flags: options,
         block_id: 0, model_id: 0, tab_id: content.CREATIVE_TAB_UNASSIGNED,
     }, NS, "main")
 }
@@ -48,12 +53,21 @@ priv fn bounds(x: i16, y: i16, z: i16, x2: i16, y2: i16, z2: i16) -> content.Qua
 }
 
 priv fn shapes(mut pack: content.ContentPackBuilder, s: Spec, path: str) {
-    if s.kind == SOLAR {
+    if s.kind == REACTOR {
+        let _ = pack.set_block_state_props(NS, path, [content.id_hash(NS, "section")])
+    } else if s.kind == SOLAR {
         let _ = pack.set_block_shape_msh2(NS, path, 0, [bounds(0, 0, 0, 16, 4, 16)])
+    } else if s.kind == TRANSMITTER {
+        let _ = pack.set_block_shape_msh2(NS, path, 0, [bounds(0, 0, 0, 16, 3, 16), bounds(1, 3, 1, 15, 15, 15)])
     } else if s.kind == ORB {
         let _ = pack.set_block_shape_msh2(NS, path, 0, [
             bounds(2, 0, 2, 14, 3, 14), bounds(4, 3, 4, 12, 6, 12), bounds(3, 6, 3, 13, 16, 13),
         ])
+    } else if s.kind == GATE {
+        for face in 0u8..6u8 {
+            let gate = content.quarter_box_rotate_facing(bounds(3, 0, 3, 13, 3, 13), content.FACE_UP, face)
+            let _ = pack.set_block_shape_msh2(NS, path, face.to_u16(), [gate])
+        }
     } else if s.kind == ROD || s.kind == HOPPER {
         for face in 0u8..6u8 {
             let a = if s.kind == ROD { bounds(4, 0, 4, 12, 3, 12) } else { bounds(0, 0, 0, 16, 12, 16) }
@@ -88,21 +102,21 @@ priv fn machine_block(mut pack: content.ContentPackBuilder, s: Spec) {
         d.state_bits = content.STATE_LIT | content.STATE_FACING
         d.light_level = 11
     }
-    if s.kind == ROD || s.kind == HOPPER {
+    if s.kind is ROD | HOPPER | GATE {
         d.state_bits = content.STATE_FACING_6
         d.flags |= content.BLK_FACE_CLICKED_OUTWARD
     }
-    if s.kind is CABLE | SOLAR | ORB | ROD | HOPPER {
+    if s.kind is CABLE | SOLAR | ORB | ROD | HOPPER | GATE | TRANSMITTER {
         d.flags |= content.BLK_SUB_BOX_SHAPE | content.BLK_NO_SUFFOCATE
         d.render_layer = if s.kind == ORB { content.RENDER_TRANSLUCENT } else { content.RENDER_CUTOUT }
     }
-    if s.kind is THERMO | MAGMATOR | FURNATOR { d.render_layer = content.RENDER_CUTOUT }
+    if s.kind is THERMO | MAGMATOR | FURNATOR | REACTOR { d.render_layer = content.RENDER_CUTOUT }
     pack.add_block_with_sound(NS, path, d, .Metal)
     let extra = content.block_extras_default()
     extra.flags = content.MBLX_NEIGHBOR_EVENT
     extra.push_reaction = content.PUSH_IMMOVEABLE
     let _ = pack.set_block_extras(NS, path, extra)
-    let max_stack = if s.kind is ORB | CABLE { 64u16 } else { 1u16 }
+    let max_stack = if s.kind is ORB | CABLE | GATE | REACTOR { 64u16 } else { 1u16 }
     add_item(mut pack, path, true, max_stack, if s.kind == CELL { s.capacity() } else { 0u64 })
     shapes(mut pack, s, path)
 }
@@ -118,15 +132,28 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
             kind: content.PROP_BOOL, bit_width: 1, value_count: 2, min_val: 0, default_val: 0,
         })
     }
+    pack.add_state_prop(NS, "section", "", content.StatePropSpec {
+        id_hash: 0, name_off: 0, name_len: 0, values_off: 0, values_len: 0,
+        kind: content.PROP_INT, bit_width: 6, value_count: 55, min_val: 0, default_val: 0,
+    })
     static_content(mut pack)
+    pack.add_entity(NS, "charged_snowball", content.EntityDef {
+        id_hash: 0, name_off: 0, name_len: 0, width: 0.25, height: 0.25, eye_height: 0.125,
+        max_hp: 1.0, move_speed: 0.0, attack_dmg: 0.0, armor: 0.0, tracking_range: 32, update_interval: 2,
+        spawn_group: content.SPAWN_MISC, flags: content.ENT_SAVEABLE, model_id: 0,
+    })
+    let _ = pack.set_entity_thrown_item(NS, "charged_snowball", content.id_hash(NS, "charged_snowball"),
+        0.0, 0, 8, 0.03)
     for t in 0u8..TIER_COUNT {
         let tier = tier_id(t)
         add_item(mut pack, "battery_$tier", false, 1, spec(CELL, t).capacity())
     }
-    for k in FURNATOR..ORB {
-        for t in 0u8..TIER_COUNT { machine_block(mut pack, spec(k, t)) }
+    for k in FURNATOR..LAST_KIND + 1 {
+        for t in 0u8..TIER_COUNT {
+            let s = spec(k, t)
+            if s.valid() { machine_block(mut pack, s) }
+        }
     }
-    machine_block(mut pack, spec(ORB, 0))
 }
 
 pub fn on_init() needs { marrow.Core } {

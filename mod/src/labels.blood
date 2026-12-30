@@ -4,7 +4,8 @@ pub fn machine_name(kind: u8) -> str {
     match kind {
         FURNATOR => "Furnator", MAGMATOR => "Magmator", THERMO => "Thermo Generator", SOLAR => "Solar Panel",
         CELL => "Energy Cell", CABLE => "Energy Cable", ROD => "Energizing Rod", DISCHARGER => "Energy Discharger",
-        HOPPER => "Energy Hopper", ORB => "Energizing Orb", _ => "Powah!",
+        HOPPER => "Energy Hopper", ORB => "Energizing Orb", ENDER_CELL => "Ender Cell", GATE => "Ender Gate", REACTOR => "Reactor",
+        TRANSMITTER => "Player Transmitter", _ => "Powah!",
     }
 }
 
@@ -69,6 +70,10 @@ pub fn mode_name(mode: u8) -> str {
 
 pub fn slot_hint(s: Spec, i: u64) -> str {
     if s.kind == FURNATOR && i == 1 { return "Furnace fuel" }
+    if s.kind == REACTOR && i > 0 {
+        return match i { 1 => "Uraninite", 2 => "Carbon source", 3 => "Redstone", _ => "Solid coolant" }
+    }
+    if s.kind == TRANSMITTER { return "Your bound card" }
     if s.kind == DISCHARGER { return "Discharge slot" }
     "Charge slot"
 }

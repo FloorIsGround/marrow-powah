@@ -18,10 +18,14 @@ COMPONENTS = [
     "dielectric_paste", "dielectric_rod", "dielectric_rod_horizontal", "dielectric_casing",
     "capacitor_basic_tiny", "capacitor_basic", "capacitor_basic_large",
     *(f"capacitor_{tier}" for tier in TIERS[2:]), "photoelectric_pane", "thermoelectric_plate",
-    "uraninite_raw", *STORAGE, "wrench",
+    "uraninite_raw", *STORAGE, "wrench", "ender_core",
+    "aerial_pearl", "player_aerial_pearl", "blank_card", "binding_card", "binding_card_dim",
+    "lens_of_ender", "charged_snowball", "book",
 ]
 MACHINE_IDS = {f"{m}_{t}": (k, i) for k, m in enumerate(MACHINES, 1) for i, t in enumerate(TIERS)}
 MACHINE_IDS["energizing_orb"] = (10, 0)
+EXTRA = {11: "ender_cell", 12: "ender_gate", 13: "reactor", 14: "player_transmitter"}
+MACHINE_IDS.update({f"{name}_{t}": (k, i) for k, name in EXTRA.items() for i, t in enumerate(TIERS)})
 BATTERIES = [f"battery_{t}" for t in TIERS]
 BLOCKS = [*MACHINE_IDS, *ROCKS]
 ITEMS = [*BATTERIES, *COMPONENTS]
@@ -68,7 +72,7 @@ def dispatch():
     for name in ROCKS:
         lines.append(f'    mineral(mut pack, "{name}", {str(name in ORES).lower()})')
     for name in COMPONENTS:
-        size = 1 if name == "wrench" else 64
+        size = 1 if name in ("wrench", "binding_card", "binding_card_dim", "book") else 16 if name == "charged_snowball" else 64
         lines.append(f'    add_item(mut pack, "{name}", false, {size}, 0)')
     lines += ["}", ""]
     (MOD / "src" / "catalog.blood").write_text("\n".join(lines))

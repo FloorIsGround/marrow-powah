@@ -18,12 +18,41 @@ pub fn on_item_tooltip() needs { marrow.Ui, marrow.WorldRead } {
         info("Sneak-use to toggle charging", pale)
         return
     }
+    if t.item_hash == prim.id_hash_full("powah:book") { info("Use to read", pale); return }
     if t.item_hash == prim.id_hash_full("powah:wrench") {
         info("Use on a cable to toggle a side", pale)
         info("Sneak-use to dismantle a machine", pale)
         return
     }
+    if card(t.item_hash) {
+        if read_item(handle(t.item_hash, 1, t.meta_id)) is .Some(a) {
+            info(if a.bound_to() is .Some(_) { "Bound to a player" } else { "Use to bind to yourself" }, pale)
+        }
+        info(if t.item_hash == prim.id_hash_full("powah:binding_card_dim") { "Across dimensions" } else { "Same dimension only" }, 0x73D7C8FF)
+        return
+    }
+    if t.item_hash == prim.id_hash_full("powah:lens_of_ender") {
+        info("Install on a solar panel for indoor use", pale)
+        info("Daylight hours still apply", pale)
+        return
+    }
+    if t.item_hash == prim.id_hash_full("powah:aerial_pearl") { info("Use on a zombie or husk", pale); return }
+    if t.item_hash == prim.id_hash_full("powah:charged_snowball") { info("Calls lightning on impact", 0xFFAA55FF); return }
     let .Some(s) = identify(t.item_hash) else { return }
+    if s.kind == REACTOR {
+        info("Hold 36 blocks to assemble", 0xFFCC66FF)
+        info("Place at the bottom centre of a clear 3 × 4 × 3 area", pale)
+        info("Keep the stack selected during construction", pale)
+        info("Up to ${exact(s.output())} FE/t", red)
+        return
+    }
+    if s.shared() {
+        info("${s.channels()} private channels", pale)
+        info("Transfer  ${exact(s.rate())} FE/t", pale)
+        if s.kind == ENDER_CELL { info("Shift-click consumes cells and batteries", 0xFFAA55FF) }
+        else { info("Attach directly to an energy port", pale) }
+        return
+    }
     if s.kind == ORB {
         info("Use an item to add it to the orb", pale)
         info("Use an empty hand to take it back", pale)

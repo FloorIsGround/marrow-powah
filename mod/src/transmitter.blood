@@ -1,0 +1,97 @@
+namespace powah
+
+pub const PLAYER_KEY: str = "powah:bound_player"
+
+pub fn card(id: u64) -> bool {
+    id == prim.id_hash_full("powah:binding_card") || id == prim.id_hash_full("powah:binding_card_dim")
+}
+
+pub fn Stack.bound_to(a: Stack) -> Option<Frequency> {
+    if !card(a.id) || a.count != 1 { return .None }
+    let .Some(patch) = a.patch() else { return .None }
+    let .Some(raw) = patch.get_payload(PLAYER_KEY) else { return .None }
+    if raw.len() != 16 { return .None }
+    let who = Frequency { hi: wire.get_u64_le(raw, 0), lo: wire.get_u64_le(raw, 8), channel: 0 }
+    if who.bound() { .Some(who) } else { .None }
+}
+
+pub fn Stack.bind(mut a: Stack, player: Frequency) -> bool {
+    if !player.bound() || player.channel != 0 || !card(a.id) || a.count != 1 { return false }
+    let .Some(patch) = a.patch() else { return false }
+    if patch.get_payload(PLAYER_KEY) is .Some(_) { return false }
+    let b = std.bytes.Bytes.with_capacity(16)
+    b.push_u64_le(player.hi)
+    b.push_u64_le(player.lo)
+    patch.set_key(PLAYER_KEY, b.view_of())
+    let .Some(bytes) = component.encode_patch_checked(patch) else { return false }
+    if bytes.len() > marrow.COMPONENT_MAX_PATCH_BYTES { return false }
+    a.data = move bytes
+    true
+}
+
+pub fn bind_card(pid: u32, slot: u16, h: marrow.StackHandle, player: Frequency) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(a) = read_item(h) else { return }
+    if !a.bind(player) { feedback(pid, "Card is already bound"); return }
+    let .Some(next) = a.live() else { return }
+    if replace_one(pid, slot, h, next) { feedback(pid, "Card bound to you") }
+}
+
+pub fn link_state(u: Unit, level: Option<i32>) -> u64 {
+    if u.s.kind != TRANSMITTER || !u.frequency.bound() || u.slots[0].bound_to() != .Some(u.frequency) { return 0 }
+    let .Some(dim) = level else { return 1 }
+    if dim != u.p.dim && u.slots[0].id != prim.id_hash_full("powah:binding_card_dim") { return 2 }
+    3
+}
+
+// One budget per transmitter. A successful, synchronous player slot
+// replacement is the only operation that spends the machine's balance.
+priv fn Grid.transmit(mut g: Grid, i: u64, pid: u32) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let before = g.members[i].output
+    let state = link_state(g.members[i], if pid != 0 { .Some(marrow.WorldRead.player_dim(pid)) } else { .None })
+    let rate = g.members[i].s.rate()
+    let paid = 0u64
+    if state == 3 && g.members[i].active && g.members[i].charge > 0
+        && marrow.WorldRead.player_uuid(pid) == .Some((g.members[i].frequency.hi, g.members[i].frequency.lo)) {
+        for step in 0u16..37u16 {
+            if paid == rate || g.members[i].charge == 0 { break }
+            let slot = pocket_slot((step + (g.now % 37).to_u16()) % 37)
+            let old = marrow.WorldRead.player_slot_get(pid, slot)
+            let id = old.key.bits
+            if old.amount != 1 || (!g.devices.contains(id) && !is_gadget(id)) { continue }
+            let .Some(device) = read_item(old) else { continue }
+            let cap = limit(g.devices, device)
+            let budget = std.num.min(rate - paid, g.members[i].charge)
+            let accepted = transfer_item(mut device, cap, budget, false)
+            if accepted == 0 { continue }
+            let .Some(next) = device.live() else { continue }
+            if !replace_one(pid, slot, old, next) { continue }
+            paid += accepted
+            g.members[i].charge -= accepted
+        }
+    }
+    if paid != 0 || before != paid || state != g.members[i].factor {
+        g.members[i].output = paid
+        g.members[i].factor = state
+        g.members[i].changed()
+        if paid > 0 { g.dirty = true }
+    }
+}
+
+pub fn Grid.send_to_players(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if g.transmitters.is_empty() { return }
+    let online = Map.new<Frequency, u32>()
+    let players = [0u32; 1024]
+    let count = marrow.WorldRead.player_list(mut players)
+    for j in 0u64..std.num.min(1024u64, count.to_u64()) {
+        let pid = players[j]
+        let .Some((hi, lo)) = marrow.WorldRead.player_uuid(pid) else { continue }
+        let .Some(v) = marrow.WorldRead.player_vitals(pid) else { continue }
+        if v.game_mode == marrow.GAME_MODE_SPECTATOR || v.health <= 0.0 || (v.flags & marrow.PLAYER_FLAG_DEAD) != 0 { continue }
+        let _ = online.insert(Frequency { hi, lo, channel: 0 }, pid)
+    }
+    for j in 0u64..g.transmitters.len() {
+        let i = g.transmitters[j]
+        let pid = online.lookup(g.members[i].frequency) ?? 0
+        g.transmit(i, pid)
+    }
+}

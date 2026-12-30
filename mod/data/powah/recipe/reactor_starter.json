@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "ACA",
+    "CDC",
+    "ACA"
+  ],
+  "key": {
+    "A": "powah:uraninite",
+    "C": "powah:capacitor_basic_tiny",
+    "D": "powah:dielectric_casing"
+  },
+  "result": {
+    "id": "powah:reactor_starter",
+    "count": 4
+  }
+}

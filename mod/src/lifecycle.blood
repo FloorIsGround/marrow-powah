@@ -74,10 +74,10 @@ pub fn Grid.reclassify(mut g: Grid, i: u64) needs { marrow.WorldRead, marrow.Wor
 }
 
 pub fn read_mount(state: u32, s: Spec) -> u8 needs { marrow.WorldRead } {
-    if s.kind != ROD && s.kind != HOPPER { return 0 }
+    if s.kind != ROD && s.kind != HOPPER && s.kind != GATE { return 0 }
     for side in 0u8..6u8 {
         if marrow.WorldRead.block_state_with(state, "facing", face_name(side)) == .Some(state) {
-            return if s.kind == ROD { side ^ 1 } else { side }
+            return if s.kind == ROD || s.kind == GATE { side ^ 1 } else { side }
         }
     }
     if s.kind == HOPPER { 2 } else { 0 }
@@ -131,6 +131,7 @@ pub fn Grid.reconcile(mut g: Grid, p: Pos) -> bool needs { marrow.Core, marrow.W
         g.members[i].output = 0
         g.rebuild = true
     }
+    if s.kind == REACTOR { return true }
     g.members[i].sync_vanilla()
     g.members[i].connect()
 }
@@ -179,7 +180,7 @@ priv fn Grid.changes(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.
                     g.members[i].retire = true
                     g.detach(i, false)
                     g.queue(p)
-                } else if g.members[i].s.kind is ROD | HOPPER || !g.members[i].loaded {
+                } else if g.members[i].s.kind is ROD | HOPPER | GATE || !g.members[i].loaded {
                     g.queue(p)
                 }
             } else if identify(id) is .Some(_) { g.queue(p) }
@@ -219,6 +220,6 @@ pub fn Grid.prepare(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.W
     g.columns_changed()
     g.changes()
     g.drain_pending()
-    if g.rebuild { g.topology() }
+    if g.rebuild { g.topology(); g.sync_reactors() }
     g.scan()
 }

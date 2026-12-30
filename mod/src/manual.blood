@@ -1,0 +1,180 @@
+namespace powah
+
+// This screen only draws recipes and local navigation. Its icons never
+// participate in Minecraft's container gestures or move an inventory stack.
+priv const INK: u32 = 0x404040FF
+
+priv fn width(text: str) -> u32 needs { marrow.Ui } {
+    marrow.Ui.measure_text(text, 0, 1.0, 0).to_u32()
+}
+
+priv fn border(r: marrow.Rect, color: u32) needs { marrow.Ui } {
+    tile(marrow.rect(r.x, r.y, r.w, 1.0), color)
+    tile(marrow.rect(r.x, r.y + r.h - 1.0, r.w, 1.0), color)
+    tile(marrow.rect(r.x, r.y, 1.0, r.h), color)
+    tile(marrow.rect(r.x + r.w - 1.0, r.y, 1.0, r.h), color)
+}
+
+pub fn Panel.line(p: Panel, text: str, y: u32) needs { marrow.Ui } {
+    p.label("powah.guide.line.$y", text, 101, y, INK)
+}
+
+pub fn Panel.pair(p: Panel, title: str, value: str, y: u32) needs { marrow.Ui } {
+    p.line(title, y)
+    p.label("powah.guide.value.$y", value, 265 - std.num.min(164u32, width(value)), y, INK)
+}
+
+pub fn Panel.arrow(p: Panel, x: u32, y: u32) needs { marrow.Ui } {
+    marrow.Ui.tiled_sprite(theme.SPR_ARROW_BG, p.box(x, y, 24, 17), 24.0, false, 0.0, 0xFFFFFFFF)
+}
+
+priv fn Panel.focus_color(p: Panel) -> u32 { if p.contrast { 0xFFFF00FF } else { 0x1D4ED8FF } }
+
+priv fn Panel.icon(p: Panel, id: u64, count: u64, x: u32, y: u32) needs { marrow.Ui } {
+    if id == 0 { return }
+    let stack = item_view(handle(id, count, 0))
+    marrow.Ui.item("powah.guide.icon.$x.$y", stack, p.box(x, y, 16, 16))
+}
+
+priv fn Panel.well(p: Panel, x: u32, y: u32, size: u32) needs { marrow.Ui } {
+    let sprite = if p.contrast { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
+    marrow.Ui.nine_slice(sprite, p.box(x, y, size, size), 1.0, false, 0xFFFFFFFF)
+}
+
+priv fn Panel.link(p: Panel, mut r: Reader, b: Page, id: u64, count: u64, x: u32, y: u32,
+    size: u32, target: Option<Page>) needs { marrow.Ui, marrow.Input } {
+    p.well(x, y, size)
+    if id == 0 { return }
+    let offset = (size - 16) / 2
+    p.icon(id, count, x + offset, y + offset)
+    let box = p.box(x, y, size, size)
+    let enabled = if target is .Some(next) { next != b } else { false }
+    let state = marrow.Ui.sense_ex("powah.guide.item.$x.$y", .Button, icon_label(id), 0.0, false, enabled, box)
+    let hover = marrow.Ui.hit_test(box)
+    if enabled && (hover || state.focused) { border(box, p.focus_color()) }
+    if hover || state.focused {
+        let (mx, my) = marrow.Input.mouse_pos()
+        let a = if hover { mx } else { box.x + box.w }
+        let h = if hover { my } else { box.y }
+        let _ = marrow.Ui.tooltip_show_item(id, 0, count.to_u32(), a.to_i32(), h.to_i32())
+    }
+    if enabled && state.clicked && target is .Some(next) { r.go(next) }
+}
+
+pub fn Panel.sample(p: Panel, mut r: Reader, b: Page, id: u64, x: u32, y: u32) needs { marrow.Ui, marrow.Input } {
+    p.link(mut r, b, id, 1, x, y, 18, find_page(id, b.tier))
+}
+
+priv fn Panel.index(p: Panel, mut r: Reader, b: Page, th: kit_vanilla.VanillaTheme) needs { marrow.Ui } {
+    for i in 0u8..CHAPTERS {
+        let y = 18 + 17 * i.to_u32()
+        let box = p.box(7, y, 88, 16)
+        let current = b.topic == i
+        let title = chapter(i)
+        let row = marrow.Ui.sense_ex("powah.guide.topic.$i", .Tab, title, 0.0, current, true, box)
+        if current { tile(box, if p.contrast { 0xFFFFFFFFu32 } else { 0x373737FFu32 }) }
+        else if row.hovered { tile(box, th.tokens.surface_2) }
+        let ink = if current { if p.contrast { 0x121212FFu32 } else { 0xFFFFFFFFu32 } } else { th.tokens.text_primary }
+        p.label("powah.guide.chapter.$i", title, 11, y + 4, ink)
+        p.icon(emblem(i), 1, 76, y)
+        if row.focused { border(box, if current && !p.contrast { 0xFFFF00FFu32 } else { th.tokens.border_focus }) }
+        if row.clicked { r.go(page(i, 0, b.tier)) }
+    }
+    tile(p.box(97, 18, 1, 154), th.tokens.bevel_dark)
+    tile(p.box(98, 18, 1, 154), th.tokens.bevel_light)
+    if kit_vanilla.mc_button_sdk(th, "powah.guide.back", "Back", r.depth != 0, p.box(7, 177, 40, 16)) { r.back() }
+    if kit_vanilla.mc_button_sdk(th, "powah.guide.done", "Done", true, p.box(49, 177, 40, 16)) {
+        let _ = marrow.Ui.close_local_screen()
+    }
+    if kit_vanilla.mc_button_sdk(th, "powah.guide.prev", "<", true, p.box(101, 177, 20, 16)) { r.go(b.shift(false)) }
+    if kit_vanilla.mc_button_sdk(th, "powah.guide.next", ">", true, p.box(245, 177, 20, 16)) { r.go(b.shift(true)) }
+    let pagination = "${b.number + 1} / ${PAGES[b.topic.to_u64()]}"
+    p.label("powah.guide.page", pagination, 183 - width(pagination) / 2, 181, INK)
+}
+
+priv fn Panel.tiers(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    for tier in 0u8..TIER_COUNT {
+        let here = page(b.topic, b.number, tier)
+        let x = 101 + tier.to_u32() * 22
+        if b.topic == 3 && b.number >= 3 && tier < 2 { continue }
+        p.link(mut r, b, here.product(), 1, x, 32, 18, .Some(here))
+        if tier == b.tier { border(p.box(x - 1, 31, 20, 20), p.focus_color()) }
+    }
+}
+
+priv fn Panel.pattern(p: Panel, mut r: Reader, b: Page, plan: Pattern, th: kit_vanilla.VanillaTheme)
+    needs { marrow.Ui, marrow.Input } {
+    if b.tier_picker() { p.tiers(mut r, b) }
+    else {
+        let arrangement = match plan.mode { 1 => "Any shape", 2 => "Furnace", 3 => "Blast furnace", _ => "Crafting table" }
+        p.line(arrangement, 37)
+    }
+    if plan.mode >= 2 {
+        p.sample(mut r, b, ICONS[plan.grid[0].to_u64()], 101, 72)
+        let furnace = if plan.mode == 2 { "minecraft:furnace" } else { "minecraft:blast_furnace" }
+        p.icon(prim.id_hash_full(furnace), 1, 132, 73)
+    } else {
+        for n in 0u32..9u32 {
+            let input = ICONS[plan.grid[n.to_u64()].to_u64()]
+            p.sample(mut r, b, input, 101 + n % 3 * 18, 54 + n / 3 * 18)
+        }
+    }
+    p.arrow(161, 73)
+    let result = ICONS[plan.output.to_u64()]
+    p.link(mut r, b, result, plan.number.to_u64(), 191, 68, 26, find_page(result, b.tier))
+    let variants = b.alternatives()
+    if variants > 1 {
+        let text = "${b.variant + 1} of $variants"
+        if kit_vanilla.mc_button_sdk(th, "powah.guide.variant", text, true, p.box(221, 73, 44, 16)) {
+            let other = b
+            other.variant = (b.variant + 1) % variants
+            r.go(other)
+        }
+    }
+    p.notes(b, plan.mode)
+}
+
+priv fn Panel.cards(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    let offset = 4 * (b.number.to_u64() - 3)
+    for i in 0u64..4u64 {
+        let y = 32 + i.to_u32() * 35
+        let row = TRANSFORMATIONS[offset + i]
+        for j in 0u64..row.size.to_u64() {
+            let x = 173 - (row.size.to_u32() - j.to_u32()) * 18
+            p.sample(mut r, b, row.inputs[j], x, y)
+        }
+        p.arrow(178, y + 1)
+        let product = row.product
+        p.link(mut r, b, product.result, product.number, 207, y, 18, find_page(product.result, b.tier))
+        let title = match offset + i {
+            8 => "Charged ball",
+            10 | 13 => "Poor ore",
+            11 | 14 => "Regular ore",
+            12 | 15 => "Dense ore",
+            _ => icon_label(product.result),
+        }
+        p.pair(title, "${exact(product.cost)} FE", y + 21)
+    }
+}
+
+pub fn Reader.draw_manual(mut r: Reader) needs { marrow.Ui, marrow.Input } {
+    r.navigate()
+    let b = r.here
+    let (w, h) = marrow.Ui.viewport()
+    let th = display_theme()
+    let p = Panel { x: kit_vanilla.snap_px((w - 272.0) * 0.5), y: kit_vanilla.snap_px((h - 200.0) * 0.5),
+        contrast: th.mode == theme.ThemeMode.HighContrast }
+    let heading = b.heading()
+    if r.announce {
+        let _ = marrow.Ui.narrate("${chapter(b.topic)}, $heading, page ${b.number + 1} of ${PAGES[b.topic.to_u64()]}", true)
+        r.announce = false
+    }
+    tile(marrow.rect(0.0, 0.0, w, h), 0x101010BD)
+    kit_vanilla.container_panel_sdk(th, "powah.guide", "Powah Field Manual", p.box(0, 0, 272, 200))
+    p.index(mut r, b, th)
+    p.label("powah.guide.heading", heading, 101, 18, INK)
+    tile(p.box(101, 28, 164, 1), th.tokens.bevel_dark)
+    if b.pattern() is .Some(plan) { p.pattern(mut r, b, plan, th) }
+    else if b.topic == 2 && b.number >= 3 { p.cards(mut r, b) }
+    else { p.lesson(mut r, b) }
+}

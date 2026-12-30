@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "UCU",
+    "CAC",
+    "UCU"
+  ],
+  "key": {
+    "A": "powah:uraninite",
+    "C": "powah:capacitor_blazing",
+    "U": "powah:reactor_hardened"
+  },
+  "result": {
+    "id": "powah:reactor_blazing",
+    "count": 4
+  }
+}

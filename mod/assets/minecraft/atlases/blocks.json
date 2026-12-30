@@ -1,0 +1,68 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_basic"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_blazing"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_basic"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_blazing"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_hardened"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_niotic"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_nitro"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_spirited"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_block_starter"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_filled"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_hardened"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_niotic"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_nitro"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_on"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "powah:model/tile/reactor_spirited"
+    }
+  ]
+}

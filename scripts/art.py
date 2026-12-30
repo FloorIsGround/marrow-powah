@@ -2,14 +2,14 @@
 
 Textures are referenced by identifier. No archive or network access is used.
 """
-from catalog import ASSETS, BATTERIES, BLOCKS, DATA, ITEMS, MACHINE_IDS, MACHINES, ORES, ROCKS, TIERS, powah, tag, write
+from catalog import EXTRA, ASSETS, BATTERIES, BLOCKS, DATA, ITEMS, MACHINE_IDS, MACHINES, ORES, ROCKS, TIERS, powah, tag, write
 
 SIDES = ["north", "east", "south", "west"]
 FACES = SIDES + ["up", "down"]
 ROTATIONS = {"up": {}, "down": {"x": 180}, **{
     side: {"x": 90, "y": i * 90} for i, side in enumerate(SIDES)
 }}
-ITEM_NAMES = {"dielectric_rod_horizontal": "Dielectric Rod (Horizontal)", "uraninite_raw": "Raw Uraninite",
+ITEM_NAMES = {"book": "Powah Field Manual", "dielectric_rod_horizontal": "Dielectric Rod (Horizontal)", "uraninite_raw": "Raw Uraninite",
               "steel_energized": "Energized Steel", "capacitor_basic_tiny": "Basic Capacitor (Tiny)",
               "capacitor_basic_large": "Basic Capacitor (Large)"}
 LANG = {"itemGroup.powah": "Powah!"}
@@ -199,13 +199,79 @@ def solid(path):
     variants(path, {"": ref(path)})
 
 
+def gate(path, tier):
+    assemble(path, {"wall": "ender_gate", **badge(tier)}, [
+        volume([3, 0, 3], [13, 2, 13], "wall", [0, 0, 8, 8], up=("wall", [8, 0, 16, 8])),
+        volume([5, 2, 5], [11, 3, 11], "tier", [0, 0, 4, 4], up=("tier", [4, 0, 10, 6])),
+    ])
+    variants(path, {f"facing={side}": ref(path, **rot) for side, rot in ROTATIONS.items()})
+
+
+def transmitter(path):
+    body = "player_transmitter"
+    textures = {"shell": body, "casing": body + "_wall", "tier": path + "_var", "coil": body + "_core"}
+    elements = [
+        volume([0, 0, 0], [16, 3, 16], "shell", [0, 0, 8, 1.5],
+               up=("casing", [0, 0, 8, 8]), down=("coil", [0, 0, 16, 16])),
+        volume([4, 3, 4], [12, 6, 12], "casing", [0, 0, 4, 2]),
+        volume([5, 6, 5], [11, 12, 11], "coil"),
+        volume([5, 12, 5], [11, 13, 11], "tier", [2, 2, 6, 6]),
+    ]
+    for x in (1, 12):
+        for z in (1, 12):
+            elements.append(volume([x, 3, z], [x+3, 13, z+3], "shell", [2, 1, 3.5, 6]))
+            elements.append(volume([x, 13, z], [x+3, 15, z+3], "tier", [2, 2, 6, 6]))
+    assemble(path, textures, elements)
+    variants(path, {"": ref(path)})
+
+
+def reactor(path, tier):
+    """Project one continuous outer skin onto a solid 3 × 4 × 3 shell."""
+    base = "model/tile/reactor"
+    dye = f"{base}_block_{tier}"
+    unit = {"metal": base, "dye": dye}
+    assemble(path, unit, [volume([0, 0, 0], [16, 16, 16], "metal", [1, 6, 2, 8]),
+                          volume([-0.01] * 3, [16.01] * 3, "dye", [0, 8, 4, 16])])
+    versions = {"section=0": ref(path)}
+    for frame in range(1, 55):
+        part = frame - 1 if frame <= 36 else (frame - 1) % 9
+        x, z, y = part % 3, part // 3 % 3, part // 9
+        edge = {"north": z == 0, "east": x == 2, "south": z == 2, "west": x == 0,
+                "up": y == 3, "down": y == 0}
+        coords = {"north": (5 - x, 6 - y), "east": (8 - z, 6 - y), "south": (9 + x, 6 - y),
+                  "west": (z, 6 - y), "up": (3 + x, z), "down": (6 + x, 2 - z)}
+        visible = [s for s in FACES if edge[s]]
+        uv = {s: [a, 2*b, a+1, 2*b+2] for s, (a, b) in coords.items() if edge[s]}
+        # Catch the gaps in the shell with dark metal behind the coolant windows.
+        boxes = [volume([0.06]*3, [15.94]*3, "metal", [1, 6, 2, 8])]
+        textures = {"metal": base}
+        layers = [("metal", base)]
+        if y == 0 and any(s in SIDES for s in visible):
+            if tier != "starter":
+                layers.append(("ring", f"{base}_{tier}"))
+            if frame > 36:
+                layers.append(("fuel", base + "_filled"))
+            if 36 < frame <= 45:
+                layers.append(("lamp", base + "_on"))
+        for k, (layer, image) in enumerate(layers):
+            textures[layer] = image
+            offset = round(0.01 * k, 3)
+            faces = {side: (layer, uv[side]) for side in visible}
+            if faces:
+                boxes.append(volume([-offset]*3, [16+offset]*3, layer, sides=visible, **faces))
+        key = f"{path}_{frame}"
+        assemble(key, textures, boxes)
+        versions[f"section={frame}"] = ref(key)
+    variants(path, versions)
+
+
 def build():
     for name in ROCKS:
         solid(name)
         LANG["block.powah." + name] = name.replace("_", " ").title()
     for name, (kind, level) in MACHINE_IDS.items():
         tier = TIERS[level]
-        family = MACHINES[kind - 1] if kind <= len(MACHINES) else name
+        family = MACHINES[kind - 1] if kind <= len(MACHINES) else EXTRA.get(kind, name)
         title = family.replace("_", " ").title()
         LANG["block.powah." + name] = title if family == name else f"{title} ({tier.title()})"
         if family in ("magmator", "furnator"):
@@ -214,8 +280,14 @@ def build():
             thermal(name, tier)
         elif family == "solar_panel":
             panel(name, tier)
-        elif family == "energy_cell":
+        elif family in ("energy_cell", "ender_cell"):
             solid(name)
+        elif family == "player_transmitter":
+            transmitter(name)
+        elif family == "reactor":
+            reactor(name, tier)
+        elif family == "ender_gate":
+            gate(name, tier)
         elif family == "energy_cable":
             conductor(name)
         elif family == "energizing_rod":
@@ -238,14 +310,24 @@ def build():
         LANG["item.powah." + name] = label
         write(ASSETS / f"models/item/{name}.json", {
             "parent": "minecraft:item/handheld" if name == "wrench" else "minecraft:item/generated",
-            "textures": {"layer0": tex("item/" + image)}})
+            "textures": {"layer0": "minecraft:item/book" if name == "book" else tex("item/" + image)}})
     for name in BLOCKS + ITEMS:
         group = "block" if name in BLOCKS else "item"
+        if name.startswith("ender_gate_"):
+            group = "item"
+            write(ASSETS / f"models/item/{name}.json", {
+                "parent": "minecraft:item/generated", "textures": {"layer0": tex("item/" + name)}})
         write(ASSETS / f"items/{name}.json", {"model": {"type": "minecraft:model", "model": f"powah:{group}/{name}"}})
+    LANG["entity.powah.charged_snowball"] = "Charged Snowball"
     write(ASSETS / "lang/en_us.json", LANG)
     tag("minecraft", "block", "blocks_motion_no_leaves", map(powah, BLOCKS))
     tag("minecraft", "block", "mineable/pickaxe", map(powah, BLOCKS))
     tag("minecraft", "block", "needs_iron_tool", map(powah, ORES))
+    # The renderer ordinarily indexes block/ and item/. Keep reactor
+    # textures at their original addresses and stitch just these sprites.
+    write(ASSETS.parent / "minecraft/atlases/blocks.json", {
+        "sources": [{"type": "minecraft:single", "resource": "powah:" + path}
+                    for path in sorted(TEXTURES) if path.startswith("model/")]})
     return sorted(TEXTURES)
 
 

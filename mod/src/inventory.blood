@@ -203,6 +203,7 @@ pub fn Grid.move_items(mut g: Grid, i: u64, pid: u32, a: Intent, creative: bool)
         if out == before[j] || out.is_empty() { next.push(empty()); continue }
         let .Some(stack) = read_item(from_slot(out)) else { return false }
         let .Some(rule) = classify(g.devices, s, dim, j.to_u8(), stack, out.meta_id) else { return false }
+        if s.kind == TRANSMITTER && stack.bound_to() != .Some(g.members[i].frequency) { return false }
         if stack.count > rule.maximum { return false }
         rules[j] = rule
         next.push(move stack)

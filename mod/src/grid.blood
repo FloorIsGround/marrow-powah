@@ -39,6 +39,8 @@ pub struct Session {
 pub struct Grid {
     pub members: Vec<Unit>
     pub index: Map<Pos, u64>
+    pub accounts: Map<Frequency, u64>
+    pub stores: Vec<Store>
     pub columns: Map<Column, Vec<Pos>>
     pub pending: Map<Pos, u8>
     pub signatures: Map<u32, u64>
@@ -56,6 +58,10 @@ pub struct Grid {
     pub effect_cursor: u64
     pub devices: Map<u64, u64>
     pub active_packs: Map<u32, bool>
+    pub snowball: Option<u32>
+    pub transmitters: Vec<u64>
+    pub builds: Vec<Assembly>
+    pub switches: Vec<Switch>
     pub screens: Vec<Session>
     pub now: u64
     pub last_hook: u64
@@ -69,11 +75,12 @@ pub struct Grid {
 
 pub fn grid() -> Grid {
     Grid {
+        accounts: Map.new<Frequency, u64>(), stores: [],
         columns: Map.new<Column, Vec<Pos>>(), pending: Map.new<Pos, u8>(),
         signatures: Map.new<u32, u64>(), timeline: timeline(), sleepers: Map.new<Pos, u64>(),
         changed_at: NO_TICK, reset_epoch: 0, dropped: 0, ready: false,
         members: [], index: Map.new<Pos, u64>(), awake: [], lines: [], direct: [], peers: [], scan_due: 0, effect_cursor: 0,
-        devices: known_devices(), active_packs: Map.new<u32, bool>(), screens: [], now: 0, last_hook: NO_TICK, cursor: 0, chunk_cursor: 0,
+        devices: known_devices(), active_packs: Map.new<u32, bool>(), switches: [], builds: [], snowball: .None, transmitters: [], screens: [], now: 0, last_hook: NO_TICK, cursor: 0, chunk_cursor: 0,
         rebuild: true, dirty: false, stopped: false, bank: 0,
     }
 }
@@ -124,6 +131,7 @@ pub fn Grid.live(g: Grid, p: Pos) -> Option<u64> {
 }
 
 pub fn Unit.exposed(u: Unit, face: u8) -> bool {
+    if u.s.kind == REACTOR && !u.socket() { return false }
     let setting = side_code(u.sides, face)
     if setting == 3 { return false }
     u.s.kind == CABLE || (u.s.can_send() && setting != 2) || (u.s.can_receive() && setting != 1)
@@ -167,6 +175,7 @@ priv fn Grid.flood(mut g: Grid, start: u64) {
 // including rod targets, are ephemeral and invalid while rebuild is true.
 pub fn Grid.topology(mut g: Grid) {
     g.awake.clear()
+    g.transmitters.clear()
     g.lines.clear()
     g.direct.clear()
     g.peers.clear()
@@ -175,8 +184,12 @@ pub fn Grid.topology(mut g: Grid) {
         g.members[i].bus = NO_TICK
         if g.members[i].link != NO_TICK { g.members[i].next_link = 0 }
         g.members[i].link = NO_TICK
-        if g.members[i].loaded && !g.members[i].retire { g.awake.push(i) }
+        if g.members[i].loaded && !g.members[i].retire {
+            g.awake.push(i)
+            if g.members[i].s.kind == TRANSMITTER { g.transmitters.push(i) }
+        }
     }
+    g.form_reactors()
     for at in 0u64..g.awake.len() {
         let i = g.awake[at]
         if g.members[i].s.kind == CABLE {
@@ -210,14 +223,14 @@ pub fn Grid.topology(mut g: Grid) {
 priv fn Grid.between(mut g: Grid, src: Jack, dst: Jack, rate: u64) -> u64 {
     let a = src.node
     let b = dst.node
-    if a == b || !accepted(g.members[a].s, side_code(g.members[a].sides, src.face),
+    if g.reservoir_id(a) == g.reservoir_id(b) || !accepted(g.members[a].s, side_code(g.members[a].sides, src.face),
         g.members[b].s, side_code(g.members[b].sides, dst.face)) { return 0 }
-    let available = g.members[a].allowance(false, src.face, g.now)
-    let request = g.members[b].allowance(true, dst.face, g.now)
+    let available = g.allow(a, false, src.face)
+    let request = g.allow(b, true, dst.face)
     let amount = std.num.min(rate, std.num.min(available, request))
     if amount > 0 {
-        g.members[a].record(false, src.face, g.now, amount)
-        g.members[b].record(true, dst.face, g.now, amount)
+        g.account(a, false, src.face, amount)
+        g.account(b, true, dst.face, amount)
         g.dirty = true
     }
     amount
@@ -238,7 +251,7 @@ pub fn Grid.distribute(mut g: Grid) {
                 let source = g.lines[k].sources[(g.now % sources + j) % sources]
                 let amount = g.between(source, target, left)
                 left -= amount
-                if left == 0 || g.members[target.node].allowance(true, target.face, g.now) == 0 { break }
+                if left == 0 || g.allow(target.node, true, target.face) == 0 { break }
             }
         }
     }

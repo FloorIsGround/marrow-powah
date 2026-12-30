@@ -7,6 +7,12 @@ pub struct Unit {
     pub s: Spec
     pub block: u64
     pub mount: u8
+    pub section: u8
+    pub tank_view: u64
+    pub controller: u64
+    pub reaction: Reaction
+    pub frequency: Frequency
+    pub gauge: Balance
     pub sides: u16
     pub signal: u8
     pub active: bool
@@ -46,7 +52,7 @@ pub fn unit(p: Pos, s: Spec, mount: u8) -> Unit {
     let stacks = Vec.with_capacity<Stack>(s.slots().to_u64())
     for _ in 0u8..s.slots() { stacks.push(empty()) }
     Unit {
-        p, s, block: content.id_hash(NS, s.path()), mount, sides: side_mask(s, mount),
+        p, s, block: content.id_hash(NS, s.path()), mount, section: 0, tank_view: 0, controller: NO_TICK, reaction: cold(), sides: side_mask(s, mount), frequency: unassigned(), gauge: zero_balance(),
         signal: 0, active: true, charge: 0, credit: 0, piece: 0, fluid: 0, phase: 0,
         output: 0, factor: 0, slots: move stacks, returns: empty(), visual: 255, published: 0, bound: [unbound(); 7], sync_slots: true, inputs: [plain_input(0); 7],
         accepted: [0u64; 7], sent: [0u64; 7], stamp: 0, revision: 1, loaded: false,
@@ -60,7 +66,13 @@ pub fn Unit.changed(mut u: Unit) {
 }
 
 pub fn Unit.allowance(u: Unit, incoming: bool, side: u8, now: u64) -> u64 {
-    if !u.loaded || u.retire || !u.active { return 0 }
+    if u.s.shared() { return 0 }
+    u.limit_face(incoming, side, now, Balance { fe: u.charge, cap: u.s.capacity() })
+}
+
+pub fn Unit.limit_face(u: Unit, incoming: bool, side: u8, now: u64, b: Balance) -> u64 {
+    if u.s.kind == REACTOR && !u.socket() { return 0 }
+    if !u.loaded || u.retire || !u.active || b.fe > b.cap || b.cap == 0 { return 0 }
     let side_index = if side == prim.FACE_NONE { 6u64 } else { side.to_u64() }
     if side_index > 6 { return 0 }
     let mode = if side_index < 6 { side_code(u.sides, side) } else { 0u8 }
@@ -71,8 +83,8 @@ pub fn Unit.allowance(u: Unit, incoming: bool, side: u8, now: u64) -> u64 {
     let used = if u.stamp != now { 0u64 }
         else if incoming { u.accepted[side_index] } else { u.sent[side_index] }
     if used >= max_rate { return 0 }
-    if incoming { return fill_amount(u.charge, u.s.capacity(), max_rate, max_rate - used) }
-    std.num.min(u.charge, max_rate - used)
+    if incoming { return fill_amount(b.fe, b.cap, max_rate, max_rate - used) }
+    std.num.min(b.fe, max_rate - used)
 }
 
 pub fn Unit.record(mut u: Unit, incoming: bool, side: u8, now: u64, amount: u64) {
@@ -85,10 +97,10 @@ pub fn Unit.record(mut u: Unit, incoming: bool, side: u8, now: u64, amount: u64)
     }
     if incoming {
         u.accepted[side_index] += amount
-        u.charge += amount
+        if !u.s.shared() { u.charge += amount }
     } else {
         u.sent[side_index] += amount
-        u.charge -= amount
+        if !u.s.shared() && u.s.kind != REACTOR { u.charge -= amount }
     }
     u.changed()
 }

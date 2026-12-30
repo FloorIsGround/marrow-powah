@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " U ",
+    "CDC",
+    " V "
+  ],
+  "key": {
+    "C": "powah:capacitor_nitro",
+    "D": "powah:dielectric_casing",
+    "U": "powah:player_transmitter_spirited",
+    "V": "powah:dielectric_rod"
+  },
+  "result": {
+    "id": "powah:player_transmitter_nitro",
+    "count": 1
+  }
+}

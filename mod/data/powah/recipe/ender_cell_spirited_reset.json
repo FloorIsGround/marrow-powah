@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "powah:ender_cell_spirited"
+  ],
+  "result": {
+    "id": "powah:ender_cell_spirited",
+    "count": 1
+  }
+}

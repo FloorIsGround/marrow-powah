@@ -1,0 +1,231 @@
+namespace powah
+
+pub fn Page.heading(b: Page) -> str {
+    if b.topic == 0 && b.number == 3 { return "Horizontal Dielectric Rod" }
+    if b.topic == 6 && b.number == 6 { return "Transmitter (${tier_name(b.tier)})" }
+    if b.topic == 4 && b.number == 2 { return "Thermo Gen. (${tier_name(b.tier)})" }
+    if b.topic == 5 && b.number == 4 { return "Discharger (${tier_name(b.tier)})" }
+    let id = b.product()
+    if id != 0 { return icon_label(id) }
+    match b.topic {
+        0 => "Your first power line", 1 => "Finding Uraninite",
+        2 => match b.number {
+            0 => "Using the orb", 3 => "Steel and crystals", 4 => "Advanced materials",
+            5 => "Snow and ore", _ => "Rich and deepslate ore",
+        },
+        3 => if b.number == 0 { "Moving up a tier" } else { "Power by tier" },
+        6 => "Capturing a mob",
+        7 => match b.number { 1 => "Building the reactor", 2 => "Fuel and heat", _ => "Cooling the core" },
+        8 => if b.number == 0 { "Sides and redstone" } else { "Reading the manual" },
+        _ => "",
+    }
+}
+
+priv fn Panel.paragraph(p: Panel, y: u32, rows: [str]) needs { marrow.Ui } {
+    for i in 0u64..rows.len() {
+        if rows[i].len() > 0 { p.line(rows[i], y + i.to_u32() * 10) }
+    }
+}
+
+priv fn Panel.machine_tips(p: Panel, b: Page, s: Spec, mode: u8) needs { marrow.Ui } {
+    if s.kind == ORB {
+        p.paragraph(112, ["Use plain, stained or tinted", "glass. Stand the orb near", "powered rods, then use one",
+            "ingredient at a time. Take", "the result by hand or with", "a hopper underneath."])
+        return
+    }
+    if s.output() > 0 { p.pair(if s.kind == REACTOR { "Peak" } else { "Base" }, "${exact(s.output())} FE/t", 112) }
+    else if s.shared() { p.pair("Channels", "${s.channels()}", 112) }
+    else if s.kind == CABLE { p.line("Each connection has a limit.", 112) }
+    else if b.battery() { p.line("Portable storage", 112) }
+    else if s.kind == ROD { p.pair("Range", "4 blocks per axis", 112) }
+    else if s.kind == DISCHARGER { p.line("Seven discharge slots", 112) }
+    else if s.kind == HOPPER { p.pair("Charge", "${exact(s.rate() / 2)} FE/t", 112) }
+    else if s.kind == TRANSMITTER { p.line("Private wireless charging", 112) }
+    else { p.line("Two charging slots", 112) }
+    if s.capacity() != 0 { p.pair("Buffer", "${exact(s.capacity())} FE", 122) }
+    else if s.shared() { p.line("Private shared storage", 122) }
+    else { p.line("Connects adjacent machines.", 122) }
+    p.pair("Transfer", "${exact(s.rate())} FE/t", 132)
+    if b.battery() {
+        p.paragraph(144, ["Sneak and use to charge", "tools in your inventory.", "Other batteries are skipped."])
+    } else if s.shared() && mode == 1 {
+        p.paragraph(144, ["Craft alone to reset the", "item. Energy stays in your", "private channel."])
+    } else {
+        match s.kind {
+            FURNATOR => p.paragraph(144, ["Insert furnace fuel. One", "piece of coal provides", "48,000 FE at every tier."]),
+            MAGMATOR => p.paragraph(144, ["Use a lava bucket. The first", "100 mB primes the unit.", "Then 100 FE per mB."]),
+            THERMO => p.paragraph(144, ["Add water. Use magma (80%),", "lava (100%) or a Blazing", "Crystal Block (280%) below."]),
+            SOLAR => p.paragraph(144, ["Overworld daylight only.", "Output is underneath. Add a", "Lens of Ender to work indoors."]),
+            CELL => p.paragraph(144, ["Insert devices in either", "slot. To take power from", "items, use a Discharger."]),
+            CABLE => p.paragraph(144, ["Use a wrench to disable", "one side. Use it again to", "restore that connection."]),
+            HOPPER => p.paragraph(144, ["Attach to a single unlocked", "chest or barrel. It charges", "devices inside the container."]),
+            DISCHARGER => p.paragraph(144, ["Put charged items here to", "supply a machine. They share", "one discharge limit."]),
+            ROD => p.paragraph(144, ["Supply FE at the base. Keep", "one orb in range. More rods", "can power the same recipe."]),
+            ENDER_CELL => p.paragraph(144, ["Shift-click a battery or cell", "to add its storage forever.", "The item is consumed."]),
+            GATE => p.paragraph(144, ["Attach to a machine port.", "Match the channel on your", "Ender Cell to share its FE."]),
+            TRANSMITTER => p.paragraph(144, ["Use a Binding Card in the", "air. Put it here to charge", "your gear while online."]),
+            REACTOR => p.paragraph(144, ["Craft nine sets for a full", "reactor. Turn the page for", "the four layers."]),
+            _ => {},
+        }
+    }
+}
+
+pub fn Panel.notes(p: Panel, b: Page, mode: u8) needs { marrow.Ui } {
+    if b.machine() != 0 || b.battery() {
+        let s = spec(if b.battery() { CELL } else { b.machine() }, b.tier)
+        p.machine_tips(b, s, mode)
+        return
+    }
+    let n = b.number
+    match b.topic {
+        0 => match n {
+            1 => p.paragraph(112, ["Coal and charcoal both work.", "Use a bucket of lava for a", "large batch, or blaze powder", "for a smaller one.", "", "Try the other recipe above."]),
+            2 | 3 => p.paragraph(112, ["Craft a single rod on its own", "to turn it sideways or back.", "", "A casing takes two of each", "orientation and four ingots."]),
+            4 => p.paragraph(112, ["This frame holds machine", "parts together. Leave the", "centre of the grid empty."]),
+            5 => p.paragraph(112, ["Make Basic Capacitors first.", "Split one to make two Tiny", "Capacitors or combine two", "for one Large Capacitor."]),
+            6 => p.paragraph(112, ["Use these small capacitors", "in Starter machines, cables", "and thermoelectric plates."]),
+            _ => p.paragraph(112, ["Use Large Capacitors for", "the next generation of parts", "and the Basic Reactor."]),
+        },
+        1 | 3 => {
+            if mode == 2 || mode == 3 {
+                p.paragraph(112, ["Smelt Raw Uraninite for", "reactor fuel. Use a powered", "orb instead to get twice as", "much from each raw piece."])
+            } else if b.topic == 3 && n == 2 {
+                p.paragraph(112, ["Select a tier above to see", "which capacitor it uses.", "Click an ingredient to see", "how to make it."])
+            } else {
+                p.paragraph(112, ["Pack nine pieces into one", "block or break it back down", "at a crafting table."])
+            }
+        },
+        4 => if n == 4 {
+            p.paragraph(112, ["Make three plates for a", "Starter Thermo Generator.", "Each upgrade uses two more."])
+        } else {
+            p.paragraph(112, ["Use a plain or stained pane.", "Make three for a Starter", "Solar Panel, or capture an", "Endermite to make a lens."])
+        },
+        6 => match n {
+            1 => p.paragraph(112, ["Use the pearl on a zombie,", "husk or zombie villager.", "The Player Aerial Pearl goes", "into a Player Transmitter."]),
+            2 => p.paragraph(112, ["Either rod orientation works.", "Use the blank as the base", "of a Binding Card."]),
+            _ => p.paragraph(112, ["Use in the air to link this", "card to yourself. A normal", "card works in one dimension.", "Capture an Enderman or an", "Endermite with the card to", "extend its reach."]),
+        },
+        8 => if n == 1 {
+            p.paragraph(112, ["Use on a cable face to", "change the connection.", "Sneak and use on a machine", "to dismantle it. Check its", "inventory before breaking."])
+        } else {
+            p.paragraph(112, ["Use this book in either", "hand to open the manual.", "Share a copy with a friend."])
+        },
+        _ => {},
+    }
+}
+
+priv fn Panel.intro(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    let picks = ["dielectric_paste", "dielectric_casing", "capacitor_basic_tiny", "furnator_starter",
+        "energy_cable_starter", "energy_cell_starter", "energizing_orb", "energizing_rod_starter", "steel_energized"]
+    for i in 0u64..9u64 {
+        p.sample(mut r, b, content.id_hash(NS, picks[i]), 101 + 20 * (i.to_u32() % 3), 32 + 41 * (i.to_u32() / 3))
+    }
+    p.label("powah.guide.step1", "1. Make parts", 166, 37, 0x1A5A2AFF)
+    p.line("Start with paste and iron.", 54)
+    p.label("powah.guide.step2", "2. Store FE", 166, 78, 0x1A5A2AFF)
+    p.line("Cable a Furnator to a cell.", 95)
+    p.label("powah.guide.step3", "3. Energize", 166, 119, 0x1A5A2AFF)
+    p.line("Power a rod beside the orb.", 136)
+    p.line("Click items for their recipes.", 160)
+}
+
+priv fn Panel.mining(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    let suffix = ["_poor", "", "_dense"]
+    let titles = ["Poor", "Regular", "Dense"]
+    let levels = ["Y -64 to 64", "Y -64 to 20", "Y -64 to 0"]
+    let yields = ["1 raw or 3 from orb", "2 raw or 5 from orb", "4 raw or 10 from orb"]
+    for i in 0u64..3u64 {
+        let y = 32 + i.to_u32() * 31
+        p.sample(mut r, b, content.id_hash(NS, "uraninite_ore${suffix[i]}"), 101, y)
+        p.sample(mut r, b, content.id_hash(NS, "deepslate_uraninite_ore${suffix[i]}"), 120, y)
+        p.label("powah.guide.ore.$i", titles[i], 142, y, 0x404040FF)
+        p.label("powah.guide.depth.$i", levels[i], 197, y, 0x404040FF)
+        p.label("powah.guide.yield.$i", yields[i], 142, y + 11, 0x404040FF)
+    }
+    p.paragraph(128, ["Mine with an iron pick or", "better. Use Silk Touch to", "bring whole ores to the orb.", "Fortune boosts raw drops."])
+}
+
+priv fn Panel.paths(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    let parts = ["minecraft:iron_nugget", "minecraft:iron_ingot", "powah:steel_energized", "powah:crystal_blazing",
+        "powah:crystal_niotic", "powah:crystal_spirited", "powah:crystal_nitro"]
+    for i in 0u8..TIER_COUNT {
+        let y = 32 + i.to_u32() * 20
+        p.label("powah.guide.grade.$i", tier_name(i), 101, y + 5, 0x404040FF)
+        p.sample(mut r, b, prim.id_hash_full(parts[i.to_u64()]), 171, y)
+        p.sample(mut r, b, page(3, 2, i).product(), 194, y)
+        p.sample(mut r, b, page(5, 0, i).product(), 217, y)
+        p.sample(mut r, b, page(4, 0, i).product(), 240, y)
+    }
+}
+
+priv fn Panel.output_table(p: Panel) needs { marrow.Ui } {
+    p.pair("Tier", "Burn     Sun     Cell", 34)
+    for i in 0u8..TIER_COUNT {
+        let y = 49 + i.to_u32() * 13
+        p.label("powah.guide.grade.$i", tier_name(i), 101, y, 0x404040FF)
+        p.label("powah.guide.burn.$i", compact(spec(FURNATOR, i).output()), 163, y, 0x404040FF)
+        p.label("powah.guide.sun.$i", compact(spec(SOLAR, i).output()), 201, y, 0x404040FF)
+        p.label("powah.guide.cell.$i", compact(spec(CELL, i).capacity()), 240, y, 0x404040FF)
+    }
+    p.paragraph(145, ["Output in FE/t at base rate.", "Cell capacity in FE."])
+}
+
+priv fn Panel.captures(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    let inputs = ["aerial_pearl", "photoelectric_pane", "binding_card"]
+    let outputs = ["player_aerial_pearl", "lens_of_ender", "binding_card_dim"]
+    for i in 0u64..3u64 {
+        let y = 32 + i.to_u32() * 31
+        p.sample(mut r, b, content.id_hash(NS, inputs[i]), 101, y)
+        p.arrow(124, y)
+        p.sample(mut r, b, content.id_hash(NS, outputs[i]), 153, y)
+        let which = if i == 0 { "Zombie, husk" } else { "Endermite or" }
+        p.label("powah.guide.mob.$i", which, 177, y, 0x404040FF)
+        p.label("powah.guide.mob2.$i", if i == 0 { "or zombie vill." } else { "Enderman" }, 177, y + 10, 0x404040FF)
+    }
+    p.paragraph(127, ["Use the left item on a mob.", "This consumes the creature.", "Named, owned and mounted", "mobs are protected."])
+}
+
+priv fn Panel.layout(p: Panel) needs { marrow.Ui } {
+    let labels = ["Floor", "2", "3", "Top"]
+    for level in 0u32..4u32 {
+        let x = 101 + 44 * level
+        p.label("powah.guide.floor.$level", labels[level.to_u64()], x, 33, 0x404040FF)
+        for index in 0u32..9u32 {
+            let slot = level * 9 + index + 1
+            let port = slot is 2 | 4 | 5 | 6 | 8 | 32
+            let a = x + 10 * (index % 3)
+            let y = 44 + 10 * (index / 3)
+            tile(p.box(a, y, 9, 9), if port { 0xB41F23FFu32 } else { 0x505964FFu32 })
+            if port { tile(p.box(a + 3, y + 3, 3, 3), 0xFFFFFFFF) }
+        }
+    }
+    p.paragraph(83, ["White centres mark FE ports.", "", "Hold 36 matching blocks.", "Place one at the bottom", "centre of a clear 3 x 4 x 3", "space. Stay close and keep", "the same slot selected until", "all four layers are built."])
+}
+
+pub fn Panel.lesson(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.Input } {
+    match b.topic {
+        0 => p.intro(mut r, b),
+        1 => p.mining(mut r, b),
+        2 => {
+            let row = ["minecraft:iron_ingot", "minecraft:gold_ingot", "powah:steel_energized"]
+            for i in 0u64..3u64 { p.sample(mut r, b, prim.id_hash_full(row[i]), if i == 2 { 166u32 } else { 101 + 19 * i.to_u32() }, 32) }
+            p.arrow(140, 32)
+            p.label("powah.guide.cost", "10,000 FE", 200, 37, 0x404040FF)
+            p.paragraph(58, ["Place a rod up to four blocks", "away on each axis. Connect", "its base to a power source.", "", "Use one iron and one gold", "ingot on the orb. Wait for", "the beams to finish, then", "take two Energized Steel.", "", "An empty hand removes the", "last input and resets work."])
+        },
+        3 => if b.number == 0 { p.paths(mut r, b) } else { p.output_table() },
+        6 => p.captures(mut r, b),
+        7 => if b.number == 1 { p.layout() }
+            else if b.number == 2 {
+                p.paragraph(34, ["Add Uraninite, furnace fuel", "and redstone. A full core", "holds ten Uraninite pieces.", "Fuel and redstone improve", "output but add heat.", "", "At full heat with redstone,", "about two thirds of peak", "output is lost.", "", "Auto pauses at full charge", "and restarts at 70%. Off", "cools the reactor down."])
+            } else {
+                p.paragraph(34, ["Use a bucket of water on", "the reactor. Add one of the", "solid coolants below.", "", "Snowballs and snow blocks", "Ice, packed ice and blue ice", "Dry Ice from the orb", "", "Stronger coolant lowers", "the heat target. Without", "water, solid coolant has", "no effect."])
+            },
+        8 => if b.number == 0 {
+            p.paragraph(34, ["Select Sides to set the", "energy mode for each face.", "In accepts power. Out sends", "it. Off cuts the connection.", "", "The redstone button cycles", "between Ignore, High and Low.", "High needs a signal. Low", "needs no signal.", "", "Cables use a wrench. Solar", "panels send FE downwards."])
+        } else {
+            p.paragraph(34, ["Click a topic or item to", "follow a link. Back returns", "to your previous page.", "", "Left and right turn pages.", "Up and down change topics.", "Use the mouse wheel or the", "page buttons to browse.", "", "Home jumps to the start.", "Backspace goes back.", "Press Escape to close."])
+        },
+        _ => {},
+    }
+}

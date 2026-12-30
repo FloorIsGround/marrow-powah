@@ -1,0 +1,169 @@
+{
+  "variants": {
+    "section=0": {
+      "model": "powah:block/reactor_nitro"
+    },
+    "section=1": {
+      "model": "powah:block/reactor_nitro_1"
+    },
+    "section=2": {
+      "model": "powah:block/reactor_nitro_2"
+    },
+    "section=3": {
+      "model": "powah:block/reactor_nitro_3"
+    },
+    "section=4": {
+      "model": "powah:block/reactor_nitro_4"
+    },
+    "section=5": {
+      "model": "powah:block/reactor_nitro_5"
+    },
+    "section=6": {
+      "model": "powah:block/reactor_nitro_6"
+    },
+    "section=7": {
+      "model": "powah:block/reactor_nitro_7"
+    },
+    "section=8": {
+      "model": "powah:block/reactor_nitro_8"
+    },
+    "section=9": {
+      "model": "powah:block/reactor_nitro_9"
+    },
+    "section=10": {
+      "model": "powah:block/reactor_nitro_10"
+    },
+    "section=11": {
+      "model": "powah:block/reactor_nitro_11"
+    },
+    "section=12": {
+      "model": "powah:block/reactor_nitro_12"
+    },
+    "section=13": {
+      "model": "powah:block/reactor_nitro_13"
+    },
+    "section=14": {
+      "model": "powah:block/reactor_nitro_14"
+    },
+    "section=15": {
+      "model": "powah:block/reactor_nitro_15"
+    },
+    "section=16": {
+      "model": "powah:block/reactor_nitro_16"
+    },
+    "section=17": {
+      "model": "powah:block/reactor_nitro_17"
+    },
+    "section=18": {
+      "model": "powah:block/reactor_nitro_18"
+    },
+    "section=19": {
+      "model": "powah:block/reactor_nitro_19"
+    },
+    "section=20": {
+      "model": "powah:block/reactor_nitro_20"
+    },
+    "section=21": {
+      "model": "powah:block/reactor_nitro_21"
+    },
+    "section=22": {
+      "model": "powah:block/reactor_nitro_22"
+    },
+    "section=23": {
+      "model": "powah:block/reactor_nitro_23"
+    },
+    "section=24": {
+      "model": "powah:block/reactor_nitro_24"
+    },
+    "section=25": {
+      "model": "powah:block/reactor_nitro_25"
+    },
+    "section=26": {
+      "model": "powah:block/reactor_nitro_26"
+    },
+    "section=27": {
+      "model": "powah:block/reactor_nitro_27"
+    },
+    "section=28": {
+      "model": "powah:block/reactor_nitro_28"
+    },
+    "section=29": {
+      "model": "powah:block/reactor_nitro_29"
+    },
+    "section=30": {
+      "model": "powah:block/reactor_nitro_30"
+    },
+    "section=31": {
+      "model": "powah:block/reactor_nitro_31"
+    },
+    "section=32": {
+      "model": "powah:block/reactor_nitro_32"
+    },
+    "section=33": {
+      "model": "powah:block/reactor_nitro_33"
+    },
+    "section=34": {
+      "model": "powah:block/reactor_nitro_34"
+    },
+    "section=35": {
+      "model": "powah:block/reactor_nitro_35"
+    },
+    "section=36": {
+      "model": "powah:block/reactor_nitro_36"
+    },
+    "section=37": {
+      "model": "powah:block/reactor_nitro_37"
+    },
+    "section=38": {
+      "model": "powah:block/reactor_nitro_38"
+    },
+    "section=39": {
+      "model": "powah:block/reactor_nitro_39"
+    },
+    "section=40": {
+      "model": "powah:block/reactor_nitro_40"
+    },
+    "section=41": {
+      "model": "powah:block/reactor_nitro_41"
+    },
+    "section=42": {
+      "model": "powah:block/reactor_nitro_42"
+    },
+    "section=43": {
+      "model": "powah:block/reactor_nitro_43"
+    },
+    "section=44": {
+      "model": "powah:block/reactor_nitro_44"
+    },
+    "section=45": {
+      "model": "powah:block/reactor_nitro_45"
+    },
+    "section=46": {
+      "model": "powah:block/reactor_nitro_46"
+    },
+    "section=47": {
+      "model": "powah:block/reactor_nitro_47"
+    },
+    "section=48": {
+      "model": "powah:block/reactor_nitro_48"
+    },
+    "section=49": {
+      "model": "powah:block/reactor_nitro_49"
+    },
+    "section=50": {
+      "model": "powah:block/reactor_nitro_50"
+    },
+    "section=51": {
+      "model": "powah:block/reactor_nitro_51"
+    },
+    "section=52": {
+      "model": "powah:block/reactor_nitro_52"
+    },
+    "section=53": {
+      "model": "powah:block/reactor_nitro_53"
+    },
+    "section=54": {
+      "model": "powah:block/reactor_nitro_54"
+    }
+  }
+}

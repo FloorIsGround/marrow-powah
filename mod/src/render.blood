@@ -14,7 +14,7 @@ pub fn visible_effect(p: Pos, kind: u8) -> bool needs { marrow.WorldRead } {
     s.kind == kind
 }
 
-priv fn Effect.beams(fx: Effect, cam: marrow.CameraPose, mut batch: Vec<marrow.BeamSegment>) {
+priv fn Effect.beams(fx: Effect, cam: marrow.CameraPose, mut halos: Vec<marrow.BeamSegment>, mut cores: Vec<marrow.BeamSegment>) {
     let p = fx.p
     let q = p.neighbor(fx.mount ^ 1)
     let from = [
@@ -25,8 +25,18 @@ priv fn Effect.beams(fx: Effect, cam: marrow.CameraPose, mut batch: Vec<marrow.B
     let to = [(fx.to.x.to_f64() + 0.5 - cam.x).to_f32(), (fx.to.y.to_f64() + 0.64 - cam.y).to_f32(),
         (fx.to.z.to_f64() + 0.5 - cam.z).to_f32()]
     let color = if fx.tier == 6 { 0xDF1818FFu32 } else { tint(fx.tier) }
-    batch.push(beam(from, to, 0.082, (color & 0xFFFFFF00) | 0x78))
-    batch.push(beam(from, to, 0.028, 0xFFF8EACC))
+    let edge = shorten_beam(from, to)
+    halos.push(beam(from, edge, 0.082, (color & 0xFFFFFF00) | 0xA0))
+    cores.push(beam(from, edge, 0.028, 0xFFF8EACC))
+}
+
+pub fn shorten_beam(start: [f32; 3], finish: [f32; 3]) -> [f32; 3] {
+    let delta = [finish[0] - start[0], finish[1] - start[1], finish[2] - start[2]]
+    let length = std.f32.sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
+    let edge = finish
+    if length <= 0.31 { return start }
+    for i in 0u64..3u64 { edge[i] -= delta[i] * 0.31 / length }
+    edge
 }
 
 priv fn Effect.items(fx: Effect, angle: f64, mut batch: Vec<marrow.WorldItemInstance>) {
@@ -51,7 +61,8 @@ pub fn Client.render(c: Client) -> u32 needs { marrow.Gpu, marrow.WorldRead } {
     if !std.f64.is_finite(cam.x) || !std.f64.is_finite(cam.y) || !std.f64.is_finite(cam.z)
         || !std.f32.is_finite(cam.partial_tick) { return 0 }
     let angle = (c.angle.to_f64() + cam.partial_tick.to_f64()) * 0.039269908169872414
-    let beams: Vec<marrow.BeamSegment> = []
+    let halos: Vec<marrow.BeamSegment> = []
+    let cores: Vec<marrow.BeamSegment> = []
     let items: Vec<marrow.WorldItemInstance> = []
     for index in 0u64..c.effects.len() {
         let fx = c.effects[index]
@@ -60,12 +71,15 @@ pub fn Client.render(c: Client) -> u32 needs { marrow.Gpu, marrow.WorldRead } {
         let dy = fx.p.y.to_f64() + 0.5 - cam.y
         let dz = fx.p.z.to_f64() + 0.5 - cam.z
         if dx * dx + dy * dy + dz * dz > 2304.0 || !visible_effect(fx.p, fx.kind) { continue }
-        if fx.kind == ROD && visible_effect(fx.to, ORB) { fx.beams(cam, mut beams) }
+        if fx.kind == ROD && visible_effect(fx.to, ORB) { fx.beams(cam, mut halos, mut cores) }
         else if fx.kind == ORB { fx.items(angle, mut items) }
     }
-    if !beams.is_empty() { marrow.Gpu.beam_draw(beams.view_of(), true) }
+    if !halos.is_empty() {
+        marrow.Gpu.beam_draw(halos.view_of(), false)
+        marrow.Gpu.beam_draw(cores.view_of(), true)
+    }
     let drawn = if items.is_empty() { 0u32 } else { marrow.Gpu.world_item_draw(items.view_of()) }
-    drawn + beams.len().to_u32()
+    drawn + (cores.len() + halos.len()).to_u32()
 }
 
 pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {

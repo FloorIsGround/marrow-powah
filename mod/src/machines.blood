@@ -43,11 +43,11 @@ pub fn heat_at(p: Pos) -> u64 needs { marrow.WorldRead } {
     heat_id(id)
 }
 
-pub fn sky_at(p: Pos) -> u64 needs { marrow.WorldRead } {
+pub fn sky_at(p: Pos, lens: bool) -> u64 needs { marrow.WorldRead } {
     if p.dim != 0 { return 0 }
     let .Some(w) = marrow.WorldRead.world_info(p.dim) else { return 0 }
     let q = p.neighbor(1)
-    if q.y >= w.min_y + w.height { return sunlight(w.day_time, w.rain, w.thunder, true) }
+    if lens || q.y >= w.min_y + w.height { return sunlight(w.day_time, w.rain, w.thunder, true) }
     if !q.available() { return 0 }
     let (_, sky) = marrow.WorldRead.light_at(q.dim, q.x, q.y, q.z)
     sunlight(w.day_time, w.rain, w.thunder, sky == 15 && marrow.WorldRead.sees_sky(q.dim, q.x, q.y, q.z))
@@ -55,14 +55,17 @@ pub fn sky_at(p: Pos) -> u64 needs { marrow.WorldRead } {
 
 pub fn Unit.generate(mut u: Unit) needs { marrow.WorldRead } {
     let before = u.output
+    if u.s.kind == REACTOR && u.section != CORE { return }
     let permitted = u.signal == 0 || (if signal_at(u.p) is .Some(powered) { enabled(u.signal, powered) } else { false })
     if permitted != u.active { u.active = permitted; u.changed() }
+    if u.s.kind == TRANSMITTER { return }
     u.output = 0
-    if u.active {
+    if u.s.kind == REACTOR { u.react() }
+    else if u.active {
         match u.s.kind {
             FURNATOR => u.combust(1),
             MAGMATOR => u.lava(),
-            SOLAR => u.ambient(sky_at(u.p)),
+            SOLAR => u.ambient(sky_at(u.p, u.returns.id == prim.id_hash_full("powah:lens_of_ender"))),
             THERMO => u.ambient(heat_at(u.p)),
             _ => {},
         }
@@ -76,30 +79,46 @@ pub fn Grid.advance(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.W
     g.now += 1
     if !g.timeline.probed && g.timeline.enabled { let _ = g.confirm_clock() }
     if g.sleepers.len() > 0 && g.now >= g.timeline.due { g.settle_sleepers() }
+    if !g.builds.is_empty() { g.build_tick() }
+    g.change_modes()
     g.portable_power()
     if g.rebuild { return }
     for n in 0u64..g.awake.len() {
         let i = g.awake[n]
         let before = g.members[i].revision
+        if g.members[i].s.kind == REACTOR {
+            if g.members[i].controller != i { continue }
+            if !g.members[i].whole() {
+                g.review_stack(i)
+                continue
+            }
+        }
         g.members[i].generate()
         if before != g.members[i].revision { g.dirty = true }
     }
+    if g.rebuild { return }
+    g.mirror_reactors()
     if (g.now & 1) == 0 { g.export_power() }
     g.distribute()
     if (g.now & 1) == 1 { g.export_power() }
+    g.send_to_players()
     for n in 0u64..g.awake.len() {
         let i = g.awake[n]
         let before = g.members[i].revision
+        if g.members[i].s.kind == REACTOR && g.members[i].controller != i { continue }
         if g.members[i].s.kind == ROD {
             let paid = g.energize(i)
             g.members[i].running = paid > 0
             g.members[i].output = paid
         } else if g.members[i].s.kind == HOPPER { g.charge_storage(i) }
+        else if g.members[i].s.shared() { g.charge_from_channel(i) }
         else if g.members[i].slots.len() != 0 { g.members[i].charge_items() }
         if before != g.members[i].revision { g.dirty = true }
     }
     for n in 0u64..g.awake.len() {
         let i = g.awake[n]
+        if g.members[i].s.kind == REACTOR { g.update_part(i) }
+        g.update_gauge(i)
         g.members[i].refresh()
     }
 }

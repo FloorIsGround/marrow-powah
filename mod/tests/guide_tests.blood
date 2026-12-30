@@ -1,0 +1,108 @@
+namespace powah
+
+test "every crafting display is reachable in the manual and every marked link resolves" {
+    let covered = [false; 157]
+    let current = page(0, 0, 0)
+    let pages = 0u64
+    for topic in 0u8..CHAPTERS {
+        for number in 0u8..PAGES[topic.to_u64()] {
+            assert current.topic == topic && current.number == number
+            let before = current
+            current = current.shift(true)
+            assert current.shift(false).topic == before.topic && current.shift(false).number == before.number
+            pages += 1
+            for tier in 0u8..TIER_COUNT {
+                let b = page(topic, number, tier)
+                assert b.valid() && b.heading().len() > 0
+                if b.product() == 0 { assert b.alternatives() == 0; continue }
+                let (start, count) = pattern_range(b.product())
+                assert count > 0 && count <= 3
+                for alt in 0u8..count {
+                    b.variant = alt
+                    let assert .Some(plan) = b.pattern()
+                    assert plan.mode <= 3 && plan.number > 0 && ICONS[plan.output.to_u64()] == b.product()
+                    covered[start + alt.to_u64()] = true
+                    let ingredients = 0u8
+                    for entry in plan.grid {
+                        if entry == 0 { continue }
+                        let id = ICONS[entry.to_u64()]
+                        assert id != 0 && icon_label(id).len() > 0
+                        if find_page(id, tier) is .Some(here) { assert here.valid() }
+                        ingredients += 1
+                    }
+                    assert ingredients > 0
+                }
+                b.variant = count
+                assert b.pattern() is .None
+            }
+        }
+    }
+    assert pages == 49 && current.topic == 0 && current.number == 0
+    for reached in covered { assert reached }
+    for i in 0u64..PATTERNS.len() {
+        let assert .Some(found) = find_page(ICONS[PATTERNS[i].output.to_u64()], 0)
+        assert found.valid()
+    }
+}
+
+test "local navigation restores exact tier and alternative in bounded history" {
+    let r = reader()
+    r.go(page(5, 0, 1))
+    let alt = r.here
+    alt.variant = 1
+    r.go(alt)
+    r.go(page(1, 0, 0))
+    r.back()
+    assert r.here == alt
+    r.go(alt)
+    r.go(page(0, 255, 0))
+    r.go(page(255, 255, 255))
+    assert r.here == alt && r.depth == 2
+    for _ in 0u64..1000u64 { r.go(r.here.shift(true)) }
+    assert r.depth == 16
+    for _ in 0u64..32u64 { r.back() }
+    assert r.depth == 0 && r.here.valid()
+}
+
+test "each illustrated orb recipe pays its last FE exactly and rejects extra items" {
+    for n in 0u64..TRANSFORMATIONS.len() {
+        let plan = TRANSFORMATIONS[n]
+        assert plan.size > 0 && plan.size <= 4 && plan.product.cost >= 2000
+        let u = unit(pos(0, 0, 64, 0), spec(ORB, 0), 0)
+        for i in 0u64..plan.size.to_u64() {
+            u.put(6 - i, item(plan.inputs[i], 1), plain_input(1))
+        }
+        assert infusion(u) == .Some(plan.product)
+        u.put(1, item(prim.id_hash_full("minecraft:dirt"), 1), plain_input(1))
+        assert infusion(u) is .None && u.energize(99999999) == 0
+        u.withdraw(1, 1)
+        let cost = plan.product.cost
+        assert u.energize(cost - 1) == cost - 1 && u.slots[0].count == 0
+        assert u.energize(50000000) == 1 && u.energize(50000000) == 0
+        assert u.slots[0].count == plan.product.number && u.slots[0].id == plan.product.result
+        for i in 1u64..7u64 { assert u.slots[i].count == 0 }
+    }
+}
+
+test "orb status reflects attempted work, completion and a failed recipe" {
+    let g = grid()
+    let i = add_test(mut g, ORB, 0, 2, 63, 7, 0)
+    g.members[i].put(1, item(prim.id_hash_full("minecraft:dirt"), 1), plain_input(1))
+    assert g.effect(i).progress == 255
+    g.members[i].withdraw(1, 1)
+    g.members[i].put(1, item(prim.id_hash_full("minecraft:diamond"), 1), plain_input(1))
+    assert g.effect(i).progress == 0
+    assert g.members[i].energize(150000) == 150000 && g.effect(i).progress == 50
+    let raw = effect_packet(g.effect(i))
+    assert effect_from(raw.view_of()) is .Some(_)
+    for n in 100u16..255u16 {
+        raw[84] = n.to_u8()
+        assert effect_from(raw.view_of()) is .None
+    }
+    assert g.members[i].energize(150000) == 150000 && g.effect(i).progress == 100
+    let final_packet = effect_packet(g.effect(i))
+    let assert .Some(final_fx) = effect_from(final_packet.view_of())
+    assert final_fx.result && final_fx.progress == 100
+    let edge = shorten_beam([1.0f32, 4.0, -2.0], [1.0f32, 4.0, 2.0])
+    assert edge[0] == 1.0 && edge[1] == 4.0 && edge[2] > 1.68 && edge[2] < 1.70
+}

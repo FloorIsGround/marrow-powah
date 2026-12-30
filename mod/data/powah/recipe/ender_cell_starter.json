@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "OXO",
+    "XEX",
+    "OXO"
+  ],
+  "key": {
+    "E": "powah:ender_core",
+    "O": "minecraft:obsidian",
+    "X": "minecraft:iron_nugget"
+  },
+  "result": {
+    "id": "powah:ender_cell_starter",
+    "count": 1
+  }
+}

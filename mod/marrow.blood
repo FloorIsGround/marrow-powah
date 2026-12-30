@@ -16,10 +16,11 @@ Mod {
     mc: ["26.4.1"]
     namespaces: ["powah"]
     include_c_tags: true
+    client_config: ["orb_progress"]
     caps: [.WorldRead, .WorldWrite, .Machine, .Save, .Net, .Hud, .Input, .Assets, .Render]
     hooks: [.Init, .Shutdown, .WorldLoad, .WorldSave, .ChunkLoad, .ChunkUnload,
-        .BlockPlace, .BlockEvent, .BlockBreakCommitted, .PortIo, .ServerTick,
-        .BlockInteract, .PlayerLeave, .NetC2s, .NetS2c, .Hud2d, .ClientTick, .ItemAction, .ItemTooltip, .WorldRenderInstanced]
+        .BlockPlace, .BlockBreak, .BlockEvent, .BlockBreakCommitted, .PortIo, .ServerTick,
+        .BlockInteract, .PlayerLeave, .NetC2s, .NetS2c, .Hud2d, .ClientTick, .ItemAction, .EntityInteract, .ProjectileEvent, .ItemTooltip, .WorldRenderInstanced]
     optional_deps: ["marrow-sim-host"]
     deps: []
 }

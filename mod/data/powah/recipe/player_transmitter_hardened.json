@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " U ",
+    "CDC",
+    " V "
+  ],
+  "key": {
+    "C": "powah:capacitor_hardened",
+    "D": "powah:dielectric_casing",
+    "U": "powah:player_transmitter_basic",
+    "V": "powah:dielectric_rod"
+  },
+  "result": {
+    "id": "powah:player_transmitter_hardened",
+    "count": 1
+  }
+}

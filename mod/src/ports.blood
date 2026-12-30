@@ -57,14 +57,16 @@ pub fn Grid.plan(g: Grid, wire_id: u64, incoming: bool, side: u8, amount: u64) -
         let cursor = (k + g.now % count) % count
         let jack = if incoming { g.lines[bus].targets[cursor] } else { g.lines[bus].sources[cursor] }
         let i = jack.node
-        let held = reserved.lookup(i) ?? 0
-        let room = if incoming { g.members[i].s.capacity() - g.members[i].charge } else { g.members[i].charge }
+        let key = g.reservoir_id(i)
+        let held = reserved.lookup(key) ?? 0
+        let b = g.balance(i)
+        let room = if incoming { b.cap - b.fe } else { b.fe }
         if held >= room { continue }
-        let limit = g.members[i].allowance(incoming, jack.face, g.now)
+        let limit = g.allow(i, incoming, jack.face)
         let fe = std.num.min(desired - result.paid, std.num.min(limit, room - held))
         if fe == 0 { continue }
         result.slices.push(Slice { jack, fe })
-        let _ = reserved.insert(i, held + fe)
+        let _ = reserved.insert(key, held + fe)
         result.paid += fe
     }
     result
@@ -73,7 +75,7 @@ pub fn Grid.plan(g: Grid, wire_id: u64, incoming: bool, side: u8, amount: u64) -
 pub fn Grid.commit_allocation(mut g: Grid, index: u64, incoming: bool, face: u8, plan: Allocation) {
     for j in 0u64..plan.slices.len() {
         let part = plan.slices[j]
-        g.members[part.jack.node].record(incoming, part.jack.face, g.now, part.fe)
+        g.account(part.jack.node, incoming, part.jack.face, part.fe)
     }
     let side = if face == prim.FACE_NONE { 6u64 } else { face.to_u64() }
     if g.members[index].stamp != g.now {
@@ -98,7 +100,7 @@ priv fn Grid.safe_line(g: Grid, i: u64) -> bool needs { marrow.WorldRead } {
 pub fn Unit.slot_limit(u: Unit, i: u64) -> u64 {
     if i >= u.slots.len() { return 0 }
     if u.s.kind == ORB && i == 0 { return 64 }
-    if u.s.kind == FURNATOR && i == 1 { return if u.slots[i].id == 0 { 64u64 } else { std.num.max(u.slots[i].count, u.inputs[i].maximum) } }
+    if (u.s.kind == FURNATOR && i == 1) || (u.s.kind == REACTOR && i > 0) { return if u.slots[i].id == 0 { 64u64 } else { std.num.max(u.slots[i].count, u.inputs[i].maximum) } }
     1
 }
 
@@ -127,8 +129,9 @@ priv fn Grid.describe(g: Grid, i: u64, q: marrow.PortIoRequest) needs { marrow.W
             v.amount = g.members[i].fluid.to_i64() * marrow.PORT_FLUID_UNITS_PER_MB
         } else {
             v.resource_hash = marrow.PORT_ENERGY_RESOURCE_HASH
+            if s.shared() { v.capacity = g.balance(i).cap.to_i64() }
             v.amount = if s.kind == CABLE { g.plan(i, false, q.query_face, s.rate()).paid.to_i64() }
-                else { g.members[i].charge.to_i64() }
+                else { g.balance(i).fe.to_i64() }
         }
         rows[n] = v
         n += 1
@@ -189,9 +192,9 @@ priv fn Grid.energy_io(mut g: Grid, i: u64, q: marrow.PortIoRequest)
         }
         return
     }
-    let amount = std.num.min(q.amount.to_u64(), g.members[i].allowance(incoming, side, g.now))
+    let amount = std.num.min(q.amount.to_u64(), g.allow(i, incoming, side))
     if approved(q, amount) {
-        g.members[i].record(incoming, side, g.now, amount)
+        g.account(i, incoming, side, amount)
         g.members[i].publish()
         g.dirty = true
     }
@@ -207,6 +210,14 @@ pub fn Grid.dispatch(mut g: Grid, q: marrow.PortIoRequest) needs { marrow.WorldR
         let _ = marrow.port_io_reply_amount(0)
         return
     }
+    if s.kind == REACTOR {
+        let .Some(core) = g.core(i) else { let _ = marrow.port_io_reply_amount(0); return }
+        if !g.members[core].whole() || (q.domain == marrow.PORT_DOMAIN_ENERGY && !g.members[i].socket()) {
+            let _ = marrow.port_io_reply_amount(0)
+            return
+        }
+        if q.domain != marrow.PORT_DOMAIN_ENERGY { i = core }
+    }
     if q.op == marrow.PORT_IO_OP_QUERY { g.describe(i, q); return }
     if q.domain == marrow.PORT_DOMAIN_ITEM {
         g.items_io(i, q)
@@ -214,7 +225,7 @@ pub fn Grid.dispatch(mut g: Grid, q: marrow.PortIoRequest) needs { marrow.WorldR
         return
     }
     if q.domain == marrow.PORT_DOMAIN_ENERGY { g.energy_io(i, q); return }
-    let accepted = fluid_offered(g.members[i].fluid, q.amount)
+    let accepted = std.num.min(fluid_offered(g.members[i].fluid, q.amount), s.tank() - g.members[i].fluid)
     if approved(q, accepted * marrow.PORT_FLUID_UNITS_PER_MB.to_u64()) {
         g.members[i].fluid += accepted
         g.members[i].changed()

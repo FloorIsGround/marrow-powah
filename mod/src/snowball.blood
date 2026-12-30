@@ -1,0 +1,28 @@
+namespace powah
+
+// Keep flight, impacts, client interpolation and dispenser handling on
+// the game's throwable item implementation.
+pub fn throw_snowball(def: u32, pid: u32, slot: u16, h: marrow.StackHandle, creative: bool)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some((start, yaw, pitch)) = marrow.WorldRead.player_pose(pid) else { return }
+    let .Some(eye) = marrow.WorldRead.player_eye_height(pid) else { return }
+    let dim = marrow.WorldRead.player_dim(pid)
+    start.y += eye.to_f64() - 0.1
+    if !creative && player_move(pid, slot, h, -1, false) != -1 { return }
+    if !marrow.WorldWrite.spawn_projectile(def, pid, dim, start, yaw, pitch, 1.5, 1.0) {
+        if !creative && player_move(pid, slot, h, 1, false) != 1 {
+            marrow.Core.log(.Error, "Powah could not restore an unthrown snowball")
+        }
+        return
+    }
+    marrow.WorldWrite.play_sound(prim.id_hash_full("minecraft:entity.snowball.throw"), 0, dim, start, 0.5, 0.42, 0)
+}
+
+pub fn on_projectile_event(e: marrow.ProjectileEvent) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if (e.kind != marrow.PROJ_EV_HIT_BLOCK && e.kind != marrow.PROJ_EV_HIT_ENTITY)
+        || e.entity_type_hash != prim.id_hash_full("powah:charged_snowball") { return }
+    let cell = pos(e.dim, std.f64.floor(e.pos.x).to_i32(), std.f64.floor(e.pos.y).to_i32(), std.f64.floor(e.pos.z).to_i32())
+    if !cell.available() { return }
+    let point = marrow.Vec3d { x: cell.x.to_f64() + 0.5, y: cell.y.to_f64(), z: cell.z.to_f64() + 0.5 }
+    let _ = marrow.WorldWrite.spawn_entity_nbt_now(e.dim, point, prim.id_hash_full("minecraft:lightning_bolt"), "")
+}

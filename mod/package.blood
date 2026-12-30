@@ -3,6 +3,7 @@ Package {
     caps: []
     unloaded: ["marrow.blood"]
     deps: [
+        Dep { name: "ai", caps: [] },
         Dep { name: "marrow", caps: [] },
         Dep { name: "content", caps: [] },
         Dep { name: "component", caps: [] },

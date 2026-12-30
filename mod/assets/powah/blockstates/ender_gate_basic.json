@@ -1,0 +1,31 @@
+{
+  "variants": {
+    "facing=up": {
+      "model": "powah:block/ender_gate_basic"
+    },
+    "facing=down": {
+      "model": "powah:block/ender_gate_basic",
+      "x": 180
+    },
+    "facing=north": {
+      "model": "powah:block/ender_gate_basic",
+      "x": 90,
+      "y": 0
+    },
+    "facing=east": {
+      "model": "powah:block/ender_gate_basic",
+      "x": 90,
+      "y": 90
+    },
+    "facing=south": {
+      "model": "powah:block/ender_gate_basic",
+      "x": 90,
+      "y": 180
+    },
+    "facing=west": {
+      "model": "powah:block/ender_gate_basic",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

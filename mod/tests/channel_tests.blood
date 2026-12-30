@@ -1,0 +1,144 @@
+namespace powah
+
+test "channel capacity consumes real devices, including their energy, and remains after all blocks leave" {
+    let g = grid()
+    let key = Frequency { hi: 1234567890, lo: 404, channel: 11 }
+    let a = item(battery(0), 1)
+    assert a.set_energy(45493, 1000000)
+    let assert .Some(first) = g.offer_cell(key, a)
+    assert first.cap == 1000000 && first.fe == 45493
+    assert g.add_channel(key, first)
+    assert !g.add_channel(key, first)
+    let cell = item(prim.id_hash_full("powah:energy_cell_basic"), 1)
+    let assert .Some(next) = g.offer_cell(key, cell)
+    assert next.cap == 5000000 && next.fe == 45493
+    assert g.offer_cell(key, item(battery(0), 2)) is .None
+    assert g.offer_cell(key, item(prim.id_hash_full("powah:furnator_starter"), 1)) is .None
+    assert g.offer_cell(unassigned(), cell) is .None
+    let other = key
+    other.lo += 1
+    let assert .Some(second) = g.offer_cell(other, cell)
+    assert second.cap == 4000000 && second.fe == 0 && key.mine((1234567890, 404))
+    assert !other.mine((1234567890, 404)) && !unassigned().mine((0, 0))
+    assert g.add_channel(other, second)
+    let assert .Some(saved) = restore(snapshot(g).view_of())
+    assert saved.members.is_empty() && saved.stores.len() == 2
+    assert saved.stores[0].amount == first && saved.stores[1].amount == second
+    assert saved.accounts.lookup(key) == .Some(0u64)
+}
+
+test "two endpoints on one cable cannot reserve the same Ender energy twice" {
+    let g = grid()
+    let key = Frequency { hi: 41, lo: 321, channel: 0 }
+    let store = Balance { fe: 1273, cap: 1000000 }
+    assert g.add_channel(key, store)
+    let wire = add_test(mut g, CABLE, 6, 3, 64, 0, 0)
+    let a = add_test(mut g, ENDER_CELL, 0, 4, 64, 0, 0)
+    let b = add_test(mut g, ENDER_CELL, 0, 2, 64, 0, 0)
+    g.members[a].frequency = key
+    g.members[b].frequency = key
+    g.topology()
+    let take = g.plan(wire, false, 1, 200000)
+    assert take.paid == 1273 && take.slices.len() == 2
+    assert g.balance(a).fe == 1273 && g.balance(b).fe == 1273
+    g.commit_allocation(wire, false, 1, take)
+    assert g.balance(a).fe == 0 && g.balance(b).fe == 0
+    assert g.plan(wire, false, 1, 200000).paid == 0
+    g.stores[0].amount.fe = 999427
+    let give = g.plan(wire, true, 2, 200000)
+    assert give.paid == 573
+    g.commit_allocation(wire, true, 2, give)
+    assert g.balance(a).fe == store.cap && g.plan(wire, true, 2, 200000).paid == 0
+    let assert .Some(back) = restore(snapshot(g).view_of())
+    assert back.balance(b) == g.balance(b) && back.members[a].charge == 0
+    g.erase(a)
+    assert g.stores[0].amount.fe == 1000000
+}
+
+test "a gate is directional, ownership and balances survive a save, a dial carries no authority" {
+    let g = grid()
+    let key = Frequency { hi: 9937, lo: 92, channel: 6 }
+    let owner = add_test(mut g, ENDER_CELL, 4, 0, 71, 4, 0)
+    let gate = add_test(mut g, GATE, 5, -10, 31, 15, 0)
+    let local = add_test(mut g, CELL, 1, -10, 30, 15, 0)
+    assert g.add_channel(key, Balance { fe: 360000, cap: 1000000 })
+    g.members[owner].frequency = key
+    g.members[gate].frequency = key
+    g.topology()
+    g.distribute()
+    assert g.balance(owner).fe == 356000 && g.members[local].charge == 4000
+    assert g.allow(gate, false, 1) == 0
+    g.members[gate].frequency.channel = 5
+    g.now += 1
+    g.distribute()
+    assert g.balance(gate).cap == 0 && g.members[local].charge == 4000
+    let assert .Some(hand) = machine_item(g.members[gate])
+    let assert .Some(p) = hand.patch()
+    assert p.len() == 1 && p.get_payload("powah:channel") is .Some(_)
+    let assert .Some(back) = restore(snapshot(g).view_of())
+    assert back.members[owner].frequency == key && back.members[gate].frequency.channel == 5
+    assert back.balance(gate).fe == 0 && back.balance(owner).fe == 356000
+    g.members[owner].frequency.channel = 7
+    assert snapshot(g).is_empty()
+}
+
+test "a channel cannot overfill, wrap its balance, or consume a named device" {
+    let g = grid()
+    let key = Frequency { hi: 2, lo: 3, channel: 1 }
+    assert !g.add_channel(key, Balance { fe: 1000001, cap: 1000000 })
+    assert !g.add_channel(key, Balance { fe: 0, cap: 1000001 })
+    assert g.add_channel(key, Balance { fe: MAX_CHANNEL_FE, cap: MAX_CHANNEL_FE })
+    assert g.offer_cell(key, item(battery(0), 1)) is .None
+    let a = item(battery(0), 1)
+    let patch = component.ComponentPatch.new()
+    patch.set_key("powah:favorite", [1u8])
+    let assert .Some(raw) = component.encode_patch_checked(patch)
+    a.data = move raw
+    key.channel = 0
+    assert g.offer_cell(key, a) is .None
+    g.stores[0].amount.fe = NO_TICK
+    assert snapshot(g).is_empty()
+}
+
+test "battery modes persist through energy changes without looping between batteries" {
+    let a = item(battery(0), 1)
+    assert !a.charging() && a.charging_set(true) && a.charging()
+    assert a.set_energy(53000, 1000000) && a.charging()
+    assert transfer_item(mut a, 1000000, 3000, true) == 3000 && a.charging()
+    assert a.charging_set(false) && !a.charging() && a.fe() == .Some(50000u64)
+    assert device_request(battery(4), 1000) == 0
+    assert device_request(prim.id_hash_full("powah:energy_cell_nitro"), 1000) == 2000000
+    let assert .Some(b) = machine_item(unit(pos(0, 2, 1, 3), spec(CELL, 0), 0))
+    assert b.data.is_empty() && limit(known_devices(), b) == 1000000
+}
+
+test "a beam exists only while a loaded rod paid a nearby matching orb and expires after packet loss" {
+    let g = grid()
+    let rod = add_test(mut g, ROD, 1, 4, 63, 7, 9000)
+    let orb = add_test(mut g, ORB, 0, 2, 63, 7, 0)
+    g.topology()
+    let a = item(prim.id_hash_full("minecraft:diamond"), 1)
+    g.members[orb].put(1, move a, plain_input(1))
+    assert g.effect(rod).kind == 0
+    let paid = g.energize(rod)
+    g.members[rod].output = paid
+    assert paid == 400 && g.members[orb].credit == 400
+    let fx = g.effect(rod)
+    assert fx.kind == ROD && fx.to == g.members[orb].p
+    let packet = effect_packet(fx)
+    let assert .Some(copy) = effect_from(packet.view_of())
+    assert copy == fx
+    let c = client()
+    c.effect_update(move copy)
+    c.effect_update(g.effect(orb))
+    assert c.effects.len() == 2
+    for _ in 0u64..10u64 { c.effect_age() }
+    assert c.effects.len() == 1 && c.effects[0].kind == ORB
+    for _ in 0u64..25u64 { c.effect_age() }
+    assert c.effects.is_empty()
+    for k in 0u64..packet.len() { assert effect_from(packet.view_of()[0u64..k]) is .None }
+    packet[19] = 255
+    assert effect_from(packet.view_of()) is .None
+    g.members[orb].loaded = false
+    assert g.effect(rod).kind == 0
+}

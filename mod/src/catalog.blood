@@ -68,6 +68,34 @@ pub fn identify(id: u64) -> Option<Spec> {
         0xD0F3A33502B7C431u64 => .Some(spec(9, 5)), // energy_hopper_spirited
         0x8390FC6B6B6F0D2Fu64 => .Some(spec(9, 6)), // energy_hopper_nitro
         0x6D13DB735B288E5Cu64 => .Some(spec(10, 0)), // energizing_orb
+        0x97C62CF5FA732CDEu64 => .Some(spec(11, 0)), // ender_cell_starter
+        0x6E1818BE81277953u64 => .Some(spec(11, 1)), // ender_cell_basic
+        0x35C52C02B443CAEDu64 => .Some(spec(11, 2)), // ender_cell_hardened
+        0x0F4148AE28D0B4A6u64 => .Some(spec(11, 3)), // ender_cell_blazing
+        0xAEB78069953C96A9u64 => .Some(spec(11, 4)), // ender_cell_niotic
+        0x6F6C32767C3C5423u64 => .Some(spec(11, 5)), // ender_cell_spirited
+        0x6CB4997A922EAB2Du64 => .Some(spec(11, 6)), // ender_cell_nitro
+        0xB49B110C8C7B1099u64 => .Some(spec(12, 0)), // ender_gate_starter
+        0x97B3B1D2E60576ABu64 => .Some(spec(12, 1)), // ender_gate_basic
+        0x3185E68EA80DA745u64 => .Some(spec(12, 2)), // ender_gate_hardened
+        0x33A6C835461B39FCu64 => .Some(spec(12, 3)), // ender_gate_blazing
+        0x5174F6329BF30842u64 => .Some(spec(12, 4)), // ender_gate_niotic
+        0xD57E5D4E3361D733u64 => .Some(spec(12, 5)), // ender_gate_spirited
+        0xD2981DF27E553506u64 => .Some(spec(12, 6)), // ender_gate_nitro
+        0xFA0DE49F39DE7268u64 => .Some(spec(13, 0)), // reactor_starter
+        0x76F01702F726ED34u64 => .Some(spec(13, 1)), // reactor_basic
+        0x53287EFC614B2AE0u64 => .Some(spec(13, 2)), // reactor_hardened
+        0xCD509779E4CEA323u64 => .Some(spec(13, 3)), // reactor_blazing
+        0xD1B6E8AA42F8FDC6u64 => .Some(spec(13, 4)), // reactor_niotic
+        0x92DF93ECD748ECA8u64 => .Some(spec(13, 5)), // reactor_spirited
+        0x3902D327FEF83467u64 => .Some(spec(13, 6)), // reactor_nitro
+        0x1D812B0A22B72448u64 => .Some(spec(14, 0)), // player_transmitter_starter
+        0xD6AB8E252D8B2F7Cu64 => .Some(spec(14, 1)), // player_transmitter_basic
+        0x9E627AB9B11E1183u64 => .Some(spec(14, 2)), // player_transmitter_hardened
+        0x63C8E9AD29AC74F5u64 => .Some(spec(14, 3)), // player_transmitter_blazing
+        0x72BDD461F4528FC6u64 => .Some(spec(14, 4)), // player_transmitter_niotic
+        0x588A17CB31B6A7D1u64 => .Some(spec(14, 5)), // player_transmitter_spirited
+        0x0A43577B11D7A16Bu64 => .Some(spec(14, 6)), // player_transmitter_nitro
         _ => .None,
     }
 }
@@ -122,4 +150,13 @@ priv fn static_content(mut pack: content.ContentPackBuilder) {
     add_item(mut pack, "crystal_spirited", false, 64, 0)
     add_item(mut pack, "crystal_nitro", false, 64, 0)
     add_item(mut pack, "wrench", false, 1, 0)
+    add_item(mut pack, "ender_core", false, 64, 0)
+    add_item(mut pack, "aerial_pearl", false, 64, 0)
+    add_item(mut pack, "player_aerial_pearl", false, 64, 0)
+    add_item(mut pack, "blank_card", false, 64, 0)
+    add_item(mut pack, "binding_card", false, 1, 0)
+    add_item(mut pack, "binding_card_dim", false, 1, 0)
+    add_item(mut pack, "lens_of_ender", false, 64, 0)
+    add_item(mut pack, "charged_snowball", false, 16, 0)
+    add_item(mut pack, "book", false, 1, 0)
 }

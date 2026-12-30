@@ -11,6 +11,11 @@ pub const ROD: u8 = 7
 pub const DISCHARGER: u8 = 8
 pub const HOPPER: u8 = 9
 pub const ORB: u8 = 10
+pub const ENDER_CELL: u8 = 11
+pub const GATE: u8 = 12
+pub const REACTOR: u8 = 13
+pub const TRANSMITTER: u8 = 14
+pub const LAST_KIND: u8 = TRANSMITTER
 
 pub const TIER_COUNT: u8 = 7
 pub const MAX_TANK: u64 = 4000
@@ -27,7 +32,7 @@ pub fn spec(kind: u8, tier: u8) -> Spec {
 }
 
 pub fn Spec.valid(s: Spec) -> bool {
-    s.kind >= FURNATOR && s.kind <= ORB && s.tier < TIER_COUNT && (s.kind != ORB || s.tier == 0)
+    s.kind >= FURNATOR && s.kind <= LAST_KIND && s.tier < TIER_COUNT && (s.kind != ORB || s.tier == 0)
 }
 
 pub fn tier_id(tier: u8) -> str {
@@ -49,7 +54,8 @@ pub fn family(kind: u8) -> str {
         FURNATOR => "furnator", MAGMATOR => "magmator", THERMO => "thermo_generator",
         SOLAR => "solar_panel", CELL => "energy_cell", CABLE => "energy_cable",
         ROD => "energizing_rod", DISCHARGER => "energy_discharger", HOPPER => "energy_hopper",
-        ORB => "energizing_orb", _ => "",
+        ORB => "energizing_orb", ENDER_CELL => "ender_cell", GATE => "ender_gate", REACTOR => "reactor",
+        TRANSMITTER => "player_transmitter", _ => "",
     }
 }
 
@@ -72,9 +78,10 @@ pub fn Spec.generator(s: Spec) -> bool {
 
 pub fn Spec.capacity(s: Spec) -> u64 {
     let scale = multiplier(s.tier)
+    if s.kind == REACTOR { return 250000 * scale }
     if s.generator() { return 20000 * scale }
     if s.kind == ROD { return 10000 * scale }
-    if s.kind == CELL || s.kind == HOPPER || s.kind == DISCHARGER { return 1000000 * scale }
+    if s.kind == CELL || s.kind == HOPPER || s.kind == DISCHARGER || s.kind == TRANSMITTER { return 1000000 * scale }
     0
 }
 
@@ -82,14 +89,15 @@ pub fn Spec.rate(s: Spec) -> u64 {
     let scale = multiplier(s.tier)
     if s.generator() { return 80 * scale }
     match s.kind {
-        CABLE => 500 * scale,
+        CABLE | GATE => 500 * scale,
         ROD => 100 * scale,
-        CELL | HOPPER | DISCHARGER => 1000 * scale,
+        CELL | HOPPER | DISCHARGER | ENDER_CELL | REACTOR | TRANSMITTER => 1000 * scale,
         _ => 0,
     }
 }
 
 pub fn Spec.output(s: Spec) -> u64 {
+    if s.kind == REACTOR { return 250 * multiplier(s.tier) }
     if s.kind == FURNATOR || s.kind == MAGMATOR { return 20 * multiplier(s.tier) }
     if s.kind != THERMO && s.kind != SOLAR { return 0 }
     match s.tier {
@@ -98,16 +106,16 @@ pub fn Spec.output(s: Spec) -> u64 {
 }
 
 pub fn Spec.can_receive(s: Spec) -> bool {
-    s.kind == CELL || s.kind == HOPPER || s.kind == ROD
+    s.kind == CELL || s.kind == HOPPER || s.kind == ROD || s.kind == TRANSMITTER || s.shared()
 }
 
 pub fn Spec.can_send(s: Spec) -> bool {
-    s.generator() || s.kind == CELL || s.kind == DISCHARGER
+    s.generator() || s.kind == REACTOR || s.kind == CELL || s.kind == DISCHARGER || s.shared()
 }
 
 pub fn Spec.slots(s: Spec) -> u8 {
     match s.kind {
-        ORB | DISCHARGER => 7, FURNATOR | CELL => 2, THERMO | MAGMATOR => 1, _ => 0,
+        ORB | DISCHARGER => 7, REACTOR => 5, FURNATOR | CELL | GATE | ENDER_CELL => 2, THERMO | MAGMATOR | TRANSMITTER => 1, _ => 0,
     }
 }
 
@@ -211,8 +219,8 @@ pub fn sunlight(day: i64, rain: f32, thunder: f32, sky: bool) -> u64 {
 
 pub fn side_mask(s: Spec, mount: u8) -> u16 {
     if s.kind == SOLAR { return 0xFFD }
-    if s.kind == ROD && mount < 6 { return 0xFFFu16 ^ (3u16 << (mount.to_u16() * 2)) }
-    if s.can_send() && s.kind != CELL { return 0x555 }
+    if (s.kind == ROD || s.kind == GATE) && mount < 6 { return 0xFFFu16 ^ (3u16 << (mount.to_u16() * 2)) }
+    if s.can_send() && !s.can_receive() { return 0x555 }
     0
 }
 
@@ -233,7 +241,8 @@ pub fn enabled(mode: u8, powered: bool) -> bool {
 
 pub fn accepted(from: Spec, send: u8, into: Spec, receive: u8) -> bool {
     if !from.can_send() || !into.can_receive() || send > 1 || (receive != 0 && receive != 2) { return false }
-    from.kind != CELL || into.kind != CELL || send == 1 || receive == 2
+    if from.shared() && into.shared() && send == 0 && receive == 0 { return false }
+    from.kind != CELL || (into.kind != CELL && !into.shared()) || send == 1 || receive == 2
 }
 
 pub fn thermal_rate(s: Spec, percent: u64) -> u64 {

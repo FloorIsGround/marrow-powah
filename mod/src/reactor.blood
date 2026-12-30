@@ -1,0 +1,236 @@
+namespace powah
+
+// Sections run from 1 to 36, west to east then north to south,
+// starting on the lowest floor. Only the bottom centre owns storage.
+pub const CORE: u8 = 5
+
+pub fn section_pos(base: Pos, index: u8) -> Pos {
+    let n = index.to_i32() - 1
+    pos(base.dim, base.x + n % 3 - 1, base.y + n / 9, base.z + n / 3 % 3 - 1)
+}
+
+pub fn Unit.socket(u: Unit) -> bool {
+    u.s.kind == REACTOR && u.controller != NO_TICK && (u.section is 2 | 4 | 5 | 6 | 8 | 32)
+}
+
+pub fn Grid.core(g: Grid, i: u64) -> Option<u64> {
+    if g.rebuild || i >= g.members.len() || !g.members[i].loaded || g.members[i].retire { return .None }
+    let k = g.members[i].controller
+    if k >= g.members.len() || g.members[k].controller != k || g.members[k].section != CORE
+        || g.members[k].s.kind != REACTOR || !g.members[k].loaded || g.members[k].retire { return .None }
+    .Some(k)
+}
+
+// Membership survives detach and reordering. A partial build, a split
+// across a sleeping chunk or one wrong tier cannot become a generator.
+pub fn Grid.try_form(mut g: Grid, i: u64) -> bool {
+    let base = g.members[i].p
+    let s = g.members[i].s
+    if s.kind != REACTOR || g.members[i].controller != NO_TICK { return false }
+    let members = [0u64; 36]
+    for part in 1u8..37u8 {
+        let .Some(j) = g.live(section_pos(base, part)) else { return false }
+        if g.members[j].s != s || g.members[j].controller != NO_TICK
+            || (g.members[j].section != 0 && g.members[j].section != part) { return false }
+        members[part.to_u64() - 1] = j
+    }
+    for n in 0u64..36u64 {
+        let j = members[n]
+        if g.members[j].section == 0 { g.dirty = true }
+        g.members[j].section = n.to_u8() + 1
+        g.members[j].controller = i
+        g.members[j].sides = g.members[i].sides
+    }
+    true
+}
+
+pub fn Grid.form_reactors(mut g: Grid) {
+    let candidates = Vec.new<u64>()
+    for at in 0u64..g.awake.len() {
+        let i = g.awake[at]
+        if g.members[i].s.kind != REACTOR { continue }
+        g.members[i].controller = NO_TICK
+        if g.members[i].section == CORE || g.members[i].section == 0 { candidates.push(i) }
+    }
+    for repeated in [true, false] {
+        for n in 0u64..candidates.len() {
+            let i = candidates[n]
+            if (g.members[i].section == CORE) == repeated { let _ = g.try_form(i) }
+        }
+    }
+}
+
+pub fn Grid.sync_reactors(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    for at in 0u64..g.awake.len() {
+        let i = g.awake[at]
+        if g.members[i].s.kind != REACTOR { continue }
+        if g.members[i].controller == NO_TICK {
+            if g.members[i].registered {
+                g.members[i].disconnect()
+                g.members[i].unbind()
+                g.close_at(g.members[i].p)
+            }
+            g.members[i].active = false
+            g.members[i].running = false
+        } else {
+            let _ = g.members[i].connect()
+            g.members[i].sync_vanilla()
+        }
+    }
+}
+
+// A one-section check is insufficient at an unload boundary. Re-read
+// the whole volume in a single mirror request before interacting.
+pub fn Unit.whole(u: Unit) -> bool needs { marrow.WorldRead } {
+    if u.s.kind != REACTOR { return true }
+    if u.controller == NO_TICK || u.section != CORE || !u.loaded || u.retire { return false }
+    let base = section_pos(u.p, 1)
+    let blocks = [marrow.BLOCK_UNLOADED; 36]
+    if marrow.WorldRead.get_blocks(base.dim, base.x, base.y, base.z, 3, 4, 3, mut blocks) != 36 { return false }
+    let previous = marrow.BLOCK_UNLOADED
+    for state in blocks {
+        if state == marrow.BLOCK_UNLOADED || state == 0 { return false }
+        if state != previous && block_id(state) != .Some(u.block) { return false }
+        previous = state
+    }
+    true
+}
+
+pub fn Grid.take_apart(mut g: Grid, i: u64, e: marrow.BlockBreakCommittedEvent) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if e.player_id == 0 || (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_PLAYER) == 0 || g.members[i].s.kind != REACTOR { return }
+    let .Some(k) = g.core(i) else { return }
+    let base = g.members[k].p
+    let members = [0u64; 36]
+    for part in 1u8..37u8 {
+        let .Some(j) = g.live(section_pos(base, part)) else { return }
+        if g.members[j].controller != k || (j != i && !g.members[j].intact()) { return }
+        members[part.to_u64() - 1] = j
+    }
+    // Vanilla applies the real actor's tool, permission and block-break
+    // callbacks to each piece. A veto leaves that piece in the world.
+    g.rebuild = true
+    for j in members {
+        g.members[j].controller = NO_TICK
+        if j == i { continue }
+        let p = g.members[j].p
+        let _ = marrow.WorldWrite.player_break_block_later(e.player_id, p.dim, p.x, p.y, p.z)
+    }
+}
+
+@derive(Copy, Eq)
+pub struct Assembly {
+    pub base: Pos
+    pub pid: u32
+    pub hi: u64
+    pub lo: u64
+    pub slot: u16
+    pub block: u64
+    pub meta: u32
+    pub next: u8
+    pub due: u64
+}
+
+pub fn build_order(index: u8) -> u8 {
+    if index >= 36 { return 0 }
+    let floor = [5u8, 2, 4, 6, 8, 1, 3, 7, 9]
+    floor[(index % 9).to_u64()] + 9 * (index / 9)
+}
+
+pub fn Grid.start_build(mut g: Grid, e: marrow.EventContext) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if e.player_id == 0 || e.item_hash != e.block_hash || g.builds.len() >= 256 { return }
+    for a in g.builds { if a.pid == e.player_id { return } }
+    let .Some(slot) = hand_slot(e.player_id, e.hand) else { return }
+    let .Some(player) = marrow.WorldRead.player_vitals(e.player_id) else { return }
+    let .Some((hi, lo)) = marrow.WorldRead.player_uuid(e.player_id) else { return }
+    let stack = marrow.WorldRead.player_slot_get(e.player_id, slot)
+    let base = pos(e.dim, e.x, e.y, e.z)
+    if player.game_mode != marrow.GAME_MODE_CREATIVE && stack.amount < 35 { return }
+    for part in 1u8..37u8 {
+        if part == CORE { continue }
+        if section_pos(base, part).state() != .Some(0) { return }
+    }
+    g.builds.push(Assembly { base, pid: e.player_id, hi, lo, slot, block: e.block_hash,
+        meta: e.meta_id, next: 1, due: g.now + 6 })
+    feedback(e.player_id, "Building reactor. Stay close and keep the stack in hand.")
+}
+
+priv fn Assembly.place(a: Assembly) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if a.next == 0 || a.next >= 36 || marrow.WorldRead.player_uuid(a.pid) != .Some((a.hi, a.lo))
+        || !reachable(a.pid, a.base) || (a.slot < 9 && marrow.WorldRead.player_selected_slot(a.pid.to_u64()) != a.slot.to_u32()) {
+        return false
+    }
+    let h = marrow.WorldRead.player_slot_get(a.pid, a.slot)
+    if h.amount < 1 || h.key.bits != a.block || h.aux_val != a.meta.to_u64() { return false }
+    let p = section_pos(a.base, build_order(a.next))
+    if p.state() != .Some(0) { return false }
+    let q = p
+    let face = 1u8
+    if p.y > a.base.y { q = p.neighbor(0) }
+    else if p.x < a.base.x { q = p.neighbor(5); face = 4 }
+    else if p.x > a.base.x { q = p.neighbor(4); face = 5 }
+    else if p.z < a.base.z { q = p.neighbor(3); face = 2 }
+    else { q = p.neighbor(2); face = 3 }
+    for prior in 0u8..a.next {
+        let .Some(state) = section_pos(a.base, build_order(prior)).state() else { return false }
+        if block_id(state) != .Some(a.block) { return false }
+    }
+    let hit = marrow.Vec3d { x: (q.x.to_f64() + p.x.to_f64() + 1.0) / 2.0,
+        y: (q.y.to_f64() + p.y.to_f64() + 1.0) / 2.0, z: (q.z.to_f64() + p.z.to_f64() + 1.0) / 2.0 }
+    marrow.WorldWrite.player_place_from_slot(a.pid, a.slot, p.dim, q.x, q.y, q.z, face, hit)
+}
+
+pub fn Grid.build_tick(mut g: Grid) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let n = g.builds.len()
+    while n > 0 {
+        n -= 1
+        let a = g.builds[n]
+        if g.now < a.due { continue }
+        if a.place() {
+            if a.next < 35 {
+                g.builds[n].next += 1
+                g.builds[n].due = g.now + 6
+                continue
+            }
+            feedback(a.pid, "Reactor assembled")
+        } else if marrow.WorldRead.player_uuid(a.pid) == .Some((a.hi, a.lo)) {
+            feedback(a.pid, "Assembly stopped. Complete the 3 × 4 × 3 shell by hand.")
+        }
+        let last = g.builds.len() - 1
+        g.builds.swap(n, last)
+        g.builds.truncate(last)
+    }
+}
+pub fn Grid.ready_screen(g: Grid, i: u64) -> bool needs { marrow.WorldRead } {
+    g.members[i].s.kind != REACTOR || (g.core(i) == .Some(i) && g.members[i].whole())
+}
+
+pub fn Grid.review_stack(mut g: Grid, i: u64) {
+    let p = g.members[i].p
+    for part in 1u8..37u8 { g.queue(section_pos(p, part)) }
+    g.rebuild = true
+}
+
+pub fn Grid.mirror_reactors(mut g: Grid) {
+    for j in 0u64..g.awake.len() {
+        let i = g.awake[j]
+        if g.members[i].s.kind != REACTOR { continue }
+        let .Some(k) = g.core(i) else { continue }
+        g.members[i].factor = if g.members[k].reaction.fuel > 0 { 1u64 } else { 0u64 }
+        if i != k {
+            g.members[i].active = g.members[k].active
+            g.members[i].running = g.members[k].running
+        }
+    }
+}
+
+pub fn Grid.update_part(mut g: Grid, i: u64) {
+    let .Some(k) = g.core(i) else { return }
+    if k == i { return }
+    let stored = g.members[k].charge
+    let liquid = g.members[k].fluid
+    if g.members[i].gauge.fe != stored || g.members[i].tank_view != liquid {
+        g.members[i].gauge = Balance { fe: stored, cap: g.members[k].s.capacity() }
+        g.members[i].tank_view = liquid
+        g.members[i].changed()
+    }
+}

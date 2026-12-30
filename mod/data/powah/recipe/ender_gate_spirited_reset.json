@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "powah:ender_gate_spirited"
+  ],
+  "result": {
+    "id": "powah:ender_gate_spirited",
+    "count": 1
+  }
+}

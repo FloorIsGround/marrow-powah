@@ -16,6 +16,8 @@ pub const ALL: u8 = 7
 pub const DRAG: u8 = 8
 pub const TOGGLE_SIGNAL: u8 = 16
 pub const TOGGLE_SIDE: u8 = 17
+pub const CHANGE_CHANNEL: u8 = 18
+pub const CHANGE_REACTOR: u8 = 19
 
 // Input is intentionally a gesture, never an inventory or position.
 // The session is the server's menu generation. Each accepted message
@@ -41,6 +43,8 @@ pub fn Intent.allowed(a: Intent, slots: u8) -> bool {
         DROP => a.extra <= 1,
         TOGGLE_SIGNAL => a.target == MISS && a.extra == 0,
         TOGGLE_SIDE => a.target == MISS && a.extra < 6,
+        CHANGE_REACTOR => a.target == MISS && a.extra == 0,
+        CHANGE_CHANNEL => a.target == MISS && a.extra <= 1,
         DRAG => {
             if a.extra > 2 || a.drag.len() < 2 || a.drag.len() > slots.to_u64() + 36 { return false }
             let used = 0u64
@@ -80,7 +84,12 @@ pub struct Display {
     pub s: Spec
     pub sides: u16
     pub signal: u8
+    pub channel: u8
+    pub mount: u8
+    pub reaction: Reaction
+    pub capacity: u64
     pub active: bool
+    pub lens: bool
     pub charge: u64
     pub credit: u64
     pub piece: u64
@@ -91,7 +100,7 @@ pub struct Display {
 }
 
 pub fn display() -> Display {
-    Display { nonce: 0, s: spec(0, 0), sides: 0, signal: 0, active: false, charge: 0,
+    Display { nonce: 0, s: spec(0, 0), sides: 0, signal: 0, channel: 0, mount: 0, reaction: cold(), capacity: 0, active: false, lens: false, charge: 0,
         credit: 0, piece: 0, fluid: 0, output: 0, factor: 0, slots: [] }
 }
 
@@ -108,18 +117,23 @@ pub fn draw_state(nonce: u32, u: Unit) -> Vec<u8> {
     b.push_u16_le(u.sides)
     b.push_byte(u.signal)
     b.push_byte(if u.active { 1u8 } else { 0u8 })
-    b.push_u64_le(u.charge)
+    b.push_u64_le(if u.s.shared() { u.gauge.fe } else { u.charge })
     b.push_u64_le(u.credit)
     b.push_u64_le(u.piece)
     b.push_u64_le(u.fluid)
     b.push_u64_le(u.output)
     b.push_u64_le(u.factor)
+    b.push_byte(u.frequency.channel)
+    b.push_u64_le(if u.s.shared() { u.gauge.cap } else { u.s.capacity() })
+    b.push_byte(u.mount)
+    if u.s.kind == SOLAR { b.push_byte(if u.returns.id != 0 { 1u8 } else { 0u8 }) }
+    if u.s.kind == REACTOR { encode_reaction(mut b, u.reaction) }
     for i in 0u64..u.slots.len() { preview_stack(mut b, u.slots[i]) }
     std.bytes.Bytes.into_vec(move b)
 }
 
 pub fn parse_display(src: [u8]) -> Option<Display> {
-    if src.len() < 58 || src.len() > MAX_UI_BYTES { return .None }
+    if src.len() < 68 || src.len() > MAX_UI_BYTES { return .None }
     let d = display()
     d.nonce = wire.get_u32_le(src, 0)
     d.s = spec(src[4], src[5])
@@ -133,9 +147,25 @@ pub fn parse_display(src: [u8]) -> Option<Display> {
     d.fluid = wire.get_u64_le(src, 34)
     d.output = wire.get_u64_le(src, 42)
     d.factor = wire.get_u64_le(src, 50)
-    if d.charge > d.s.capacity() || d.credit > d.piece || d.piece > 64424509410u64
-        || d.fluid > MAX_TANK || d.output > 4000000000u64 || d.factor > 10000 { return .None }
-    let offset = 58u64
+    d.channel = src[58]
+    d.capacity = wire.get_u64_le(src, 59)
+    if d.s.shared() {
+        if d.channel >= d.s.channels() || d.capacity > MAX_CHANNEL_FE || d.capacity % 1000000 != 0 { return .None }
+    } else if d.channel != 0 || d.capacity != d.s.capacity() { return .None }
+    if d.charge > d.capacity || d.credit > d.piece || d.piece > 64424509410u64
+        || d.fluid > d.s.tank() || d.output > 4000000000u64 || d.factor > 10000 { return .None }
+    d.mount = src[67]
+    if d.mount >= 6 { return .None }
+    let offset = 68u64
+    if d.s.kind == SOLAR {
+        if offset >= src.len() || src[offset] > 1 { return .None }
+        d.lens = src[offset] == 1
+        offset += 1
+    }
+    if d.s.kind == REACTOR {
+        let .Some(r) = decode_reaction(src, mut offset) else { return .None }
+        d.reaction = r
+    }
     for _ in 0u8..d.s.slots() {
         let .Some(a) = decode_stack(src, mut offset) else { return .None }
         d.slots.push(move a)

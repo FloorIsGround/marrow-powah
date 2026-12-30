@@ -1,0 +1,196 @@
+namespace powah
+
+@derive(Copy, Eq)
+pub struct Pattern {
+    pub grid: [u16; 9]
+    pub mode: u8
+    pub number: u8
+    pub output: u16
+}
+pub const BOOK: u16 = 0x5058
+pub const CHANNEL_BOOK: str = "powah:manual_v1"
+pub const CHAPTERS: u8 = 9
+pub const PAGES: [u8; 9] = [8, 3, 7, 5, 6, 5, 7, 4, 4]
+
+pub fn chapter(topic: u8) -> str {
+    match topic {
+        0 => "Start here", 1 => "Uraninite", 2 => "Energizing",
+        3 => "Tiers", 4 => "Generators", 5 => "Storage",
+        6 => "Wireless", 7 => "Reactor", 8 => "Controls", _ => "",
+    }
+}
+
+pub fn emblem(topic: u8) -> u64 {
+    let path = match topic {
+        0 => "dielectric_paste", 1 => "uraninite", 2 => "energizing_orb", 3 => "crystal_niotic",
+        4 => "furnator_blazing", 5 => "energy_cell_hardened", 6 => "ender_core",
+        7 => "reactor_nitro", _ => "wrench",
+    }
+    content.id_hash(NS, path)
+}
+
+@derive(Copy, Eq)
+pub struct Page {
+    pub topic: u8
+    pub number: u8
+    pub tier: u8
+    pub variant: u8
+}
+
+pub fn page(topic: u8, number: u8, tier: u8) -> Page {
+    let selected = if topic == 3 && number >= 3 && tier < 2 { 2u8 } else { tier }
+    Page { topic, number, tier: selected, variant: 0 }
+}
+
+pub fn Page.valid(b: Page) -> bool {
+    b.topic < CHAPTERS && b.number < PAGES[b.topic.to_u64()] && b.tier < TIER_COUNT
+}
+
+pub fn Page.shift(b: Page, up: bool) -> Page {
+    let topic = b.topic
+    let n = b.number
+    if up {
+        if n + 1 < PAGES[topic.to_u64()] { n += 1 }
+        else { n = 0; topic = (topic + 1) % CHAPTERS }
+    } else if n > 0 { n -= 1 }
+    else {
+        topic = (topic + CHAPTERS - 1) % CHAPTERS
+        n = PAGES[topic.to_u64()] - 1
+    }
+    page(topic, n, b.tier)
+}
+
+pub fn Page.machine(b: Page) -> u8 {
+    let n = b.number
+    match b.topic {
+        2 => if n == 1 { ORB } else if n == 2 { ROD } else { 0 },
+        4 => if n < 4 { FURNATOR + n } else { 0 },
+        5 => match n { 0 => CELL, 1 => CABLE, 3 => HOPPER, 4 => DISCHARGER, _ => 0 },
+        6 => match n { 4 => ENDER_CELL, 5 => GATE, 6 => TRANSMITTER, _ => 0 },
+        7 => if n == 0 { REACTOR } else { 0 },
+        _ => 0,
+    }
+}
+
+pub fn Page.battery(b: Page) -> bool { b.topic == 5 && b.number == 2 }
+
+pub fn Page.tier_picker(b: Page) -> bool {
+    b.battery() || (b.topic == 3 && b.number >= 2) || (b.machine() != 0 && b.machine() != ORB)
+}
+
+pub fn Page.product(b: Page) -> u64 {
+    let kind = b.machine()
+    let name = tier_id(b.tier)
+    if kind != 0 { return content.id_hash(NS, spec(kind, b.tier).path()) }
+    if b.battery() { return content.id_hash(NS, "battery_$name") }
+    let n = b.number
+    let path = match b.topic {
+        0 => match n {
+            1 => "dielectric_paste", 2 => "dielectric_rod", 3 => "dielectric_rod_horizontal",
+            4 => "dielectric_casing", 5 => "capacitor_basic", 6 => "capacitor_basic_tiny",
+            7 => "capacitor_basic_large", _ => "",
+        },
+        1 => match n { 1 => "uraninite", 2 => "uraninite_block", _ => "" },
+        3 => match n {
+            2 => if b.tier == 0 { "capacitor_basic_tiny" } else { "capacitor_$name" },
+            3 => match b.tier {
+                0 | 1 => "uraninite", 2 => "steel_energized", _ => "crystal_$name",
+            },
+            4 => match b.tier {
+                0 | 1 => "uraninite_block", 2 => "energized_steel_block", _ => "${name}_crystal_block",
+            },
+            _ => "",
+        },
+        4 => match n { 4 => "thermoelectric_plate", 5 => "photoelectric_pane", _ => "" },
+        6 => match n { 1 => "aerial_pearl", 2 => "blank_card", 3 => "binding_card", _ => "" },
+        8 => match n { 1 => "wrench", 2 => "book", _ => "" },
+        _ => "",
+    }
+    if path.len() == 0 { 0 } else { content.id_hash(NS, path) }
+}
+
+pub fn Page.alternatives(b: Page) -> u8 {
+    let (_, count) = pattern_range(b.product())
+    count
+}
+
+pub fn Page.pattern(b: Page) -> Option<Pattern> {
+    let (index, count) = pattern_range(b.product())
+    if b.variant >= count { return .None }
+    .Some(PATTERNS[index + b.variant.to_u64()])
+}
+
+// A direct link opens the page for obtaining the item. Show its
+// manufacture first, even if a reverse storage recipe also exists.
+pub fn find_page(id: u64, tier: u8) -> Option<Page> {
+    if id == 0 { return .None }
+    if identify(id) is .Some(s) {
+        let t = if s.kind == ORB { tier } else { s.tier }
+        return match s.kind {
+            FURNATOR | MAGMATOR | THERMO | SOLAR => .Some(page(4, s.kind - FURNATOR, t)),
+            CELL => .Some(page(5, 0, t)), CABLE => .Some(page(5, 1, t)),
+            HOPPER => .Some(page(5, 3, t)), DISCHARGER => .Some(page(5, 4, t)),
+            ROD => .Some(page(2, 2, t)), ORB => .Some(page(2, 1, t)),
+            ENDER_CELL => .Some(page(6, 4, t)), GATE => .Some(page(6, 5, t)),
+            TRANSMITTER => .Some(page(6, 6, t)), REACTOR => .Some(page(7, 0, t)),
+            _ => .None,
+        }
+    }
+    if battery_tier(id) is .Some(t) { return .Some(page(5, 2, t)) }
+    if id == content.id_hash(NS, "uraninite") { return .Some(page(1, 1, tier)) }
+    if id == content.id_hash(NS, "uraninite_raw") { return .Some(page(1, 0, tier)) }
+    if id == content.id_hash(NS, "binding_card_dim") || id == content.id_hash(NS, "player_aerial_pearl")
+        || id == content.id_hash(NS, "lens_of_ender") { return .Some(page(6, 0, tier)) }
+    for i in 0u64..TRANSFORMATIONS.len() {
+        let plan = TRANSFORMATIONS[i]
+        if plan.product.result == id { return .Some(page(2, 3 + i.to_u8() / 4, tier)) }
+        if i >= 10 && plan.inputs[0] == id { return .Some(page(1, 0, tier)) }
+    }
+    component_page(id, tier)
+}
+
+pub struct Reader {
+    pub here: Page
+    pub trail: [Page; 16]
+    pub depth: u8
+    pub announce: bool
+    pub requested: bool
+}
+
+pub fn reader() -> Reader {
+    let start = page(0, 0, 0)
+    Reader { here: start, trail: [start; 16], depth: 0, announce: true, requested: false }
+}
+
+pub fn Reader.go(mut r: Reader, dest: Page) {
+    if dest == r.here || !dest.valid() || (dest.variant > 0 && dest.variant >= dest.alternatives()) { return }
+    if r.depth == 16 {
+        for i in 1u64..16u64 { r.trail[i - 1] = r.trail[i] }
+        r.depth -= 1
+    }
+    r.trail[r.depth.to_u64()] = r.here
+    r.depth += 1
+    r.here = dest
+    r.announce = true
+}
+
+pub fn Reader.back(mut r: Reader) {
+    if r.depth == 0 { return }
+    r.depth -= 1
+    r.here = r.trail[r.depth.to_u64()]
+    r.announce = true
+}
+
+pub fn Reader.navigate(mut r: Reader) needs { marrow.Input } {
+    let b = r.here
+    let scroll = marrow.Input.scroll_delta()
+    if marrow.Input.key_just_pressed(marrow.KEY_HOME) { r.go(page(0, 0, b.tier)) }
+    else if marrow.Input.key_just_pressed(marrow.KEY_BACKSPACE) { r.back() }
+    else if marrow.Input.key_just_pressed(marrow.KEY_UP) { r.go(page((b.topic + CHAPTERS - 1) % CHAPTERS, 0, b.tier)) }
+    else if marrow.Input.key_just_pressed(marrow.KEY_DOWN) { r.go(page((b.topic + 1) % CHAPTERS, 0, b.tier)) }
+    else if scroll < 0.0 || marrow.Input.key_just_pressed(marrow.KEY_RIGHT) || marrow.Input.key_just_pressed(marrow.KEY_PAGE_DOWN) {
+        r.go(b.shift(true))
+    } else if scroll > 0.0 || marrow.Input.key_just_pressed(marrow.KEY_LEFT) || marrow.Input.key_just_pressed(marrow.KEY_PAGE_UP) {
+        r.go(b.shift(false))
+    }
+}

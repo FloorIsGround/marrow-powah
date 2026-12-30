@@ -1,0 +1,78 @@
+namespace powah
+
+pub fn transformed_item(input: u64, target: u64) -> u64 {
+    if input == prim.id_hash_full("powah:aerial_pearl") {
+        if target == prim.id_hash_full("minecraft:zombie") || target == prim.id_hash_full("minecraft:husk")
+            || target == prim.id_hash_full("minecraft:zombie_villager") { return prim.id_hash_full("powah:player_aerial_pearl") }
+    }
+    if target == prim.id_hash_full("minecraft:enderman") || target == prim.id_hash_full("minecraft:endermite") {
+        if input == prim.id_hash_full("powah:binding_card") { return prim.id_hash_full("powah:binding_card_dim") }
+        if input == prim.id_hash_full("powah:photoelectric_pane") { return prim.id_hash_full("powah:lens_of_ender") }
+    }
+    0
+}
+
+pub fn capture_item(id: u64) -> bool {
+    id == prim.id_hash_full("powah:aerial_pearl") || id == prim.id_hash_full("powah:binding_card")
+        || id == prim.id_hash_full("powah:photoelectric_pane")
+}
+
+pub fn eligible_mob(m: marrow.EntityInfo, detail: marrow.EntityDetails, p: marrow.Vec3d) -> bool {
+    let forbidden = marrow.ENTITY_FLAG_TAMED | marrow.ENTITY_FLAG_DEAD | marrow.ENTITY_FLAG_PLAYER | marrow.ENTITY_FLAG_SPECTATOR
+    let protected = marrow.ED_FLAG_HAS_OWNER | marrow.ED_FLAG_TAMED | marrow.ED_FLAG_IS_PASSENGER | marrow.ED_FLAG_LEASHED
+    if (m.flags & forbidden) != 0 || (m.flags & marrow.ENTITY_FLAG_LIVING) == 0
+        || m.health <= 0.0 || (detail.flags & protected) != 0 || detail.type_hash != m.type_hash { return false }
+    let dx = p.x - m.pos.x
+    let dy = p.y - m.pos.y
+    let dz = p.z - m.pos.z
+    dx * dx + dy * dy + dz * dz <= 16.0
+}
+
+priv fn exchange_target(pid: u32, slot: u16, h: marrow.StackHandle, next: marrow.StackHandle)
+    -> Option<u16> needs { marrow.WorldWrite } {
+    if h.amount == 1 { return .Some(slot) }
+    for i in 0u16..36u16 {
+        if i != slot && player_move(pid, i, next, 1, true) == 1 { return .Some(i) }
+    }
+    .None
+}
+
+// Restrict capture to a living eligible target of a real server-mediated
+// interaction. A renamed, owned, mounted, leashed or occupied mob is left
+// alone. No new item can escape a failed exchange.
+pub fn capture(pending: Switch, h: marrow.StackHandle) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let target = ai.EntityId { bits: pending.entity }
+    let pid = pending.pid
+    if marrow.WorldRead.entity_uuid(target) != .Some((pending.target_hi, pending.target_lo)) { return }
+    let .Some(mob) = marrow.WorldRead.entity_get(target) else { return }
+    let result = transformed_item(h.key.bits, mob.type_hash)
+    if result == 0 || mob.dim != marrow.WorldRead.player_dim(pid) { return }
+    let .Some(detail) = marrow.WorldRead.entity_details(target) else { return }
+    let passengers = [ai.ENTITY_NULL; 1]
+    let name = [0u8; 1]
+    if !eligible_mob(mob, detail, marrow.WorldRead.player_pos(pid))
+        || marrow.WorldRead.entity_custom_name(target, mut name) >= 0
+        || marrow.WorldRead.entity_owner_uuid(target) is .Some(_) || marrow.WorldRead.entity_passengers(target, mut passengers) != 0 {
+        feedback(pid, "This creature cannot be captured")
+        return
+    }
+    let output = item(result, 1)
+    if card(h.key.bits) {
+        let .Some(existing) = read_item(h) else { return }
+        output.data = move existing.data
+    }
+    let .Some(next) = output.live() else { return }
+    let .Some(to) = exchange_target(pid, pending.slot, h, next) else { feedback(pid, "Make room in your inventory"); return }
+    if player_move(pid, pending.slot, h, -1, false) != -1 { return }
+    if player_move(pid, to, next, 1, false) == 1 {
+        if marrow.WorldWrite.entity_despawn(target) {
+            marrow.WorldWrite.play_sound(prim.id_hash_full("minecraft:entity.enderman.teleport"), 0, mob.dim, mob.pos, 0.65, 1.3, 0)
+            return
+        }
+        if player_move(pid, to, next, -1, false) != -1 {
+            marrow.Core.log(.Error, "Powah could not recover a capture output")
+            return
+        }
+    }
+    if player_move(pid, pending.slot, h, 1, false) != 1 { marrow.Core.log(.Error, "Powah could not restore a capture input") }
+}

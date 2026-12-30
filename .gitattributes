@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.mcmeta -text
+LICENSE -text
+LICENSE-GPL -text
+mod/LICENSE -text
+mod/LICENSE-GPL -text

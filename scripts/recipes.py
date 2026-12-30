@@ -33,6 +33,7 @@ def components():
     for glass, extra in (("glass", ["minecraft:tinted_glass"]), ("glass_pane", [])):
         tag("powah", "item", glass, ["minecraft:" + glass, *extra,
             *(f"minecraft:{color}_stained_{glass}" for color in colors)])
+    mix("book", [P, "minecraft:book"])
     mix("dielectric_paste", ["#minecraft:coals"] * 3 + ["minecraft:clay_ball"] * 2 + ["minecraft:lava_bucket"], 24)
     mix("dielectric_paste", ["#minecraft:coals"] * 2 + ["minecraft:clay_ball", "minecraft:blaze_powder"], 16, "_blaze")
     pattern("dielectric_rod", "PJP/PJP/PJP", 8)
@@ -45,6 +46,10 @@ def components():
     mix("capacitor_basic_large", [BASIC, BASIC])
     pattern("photoelectric_pane", "PAP/AGA/PAP", A="minecraft:lapis_lazuli", G="#powah:glass_pane")
     pattern("thermoelectric_plate", "AFA/FTF/AFA", A="minecraft:blaze_powder", F="minecraft:redstone")
+    pattern("aerial_pearl", "PJP/JAJ/PJP", A="minecraft:ender_pearl")
+    pattern("blank_card", "H/H")
+    pattern("blank_card", "VV", suffix="_vertical")
+    pattern("binding_card", "AF/FZ", A=powah("blank_card"), F="minecraft:redstone", Z="minecraft:rotten_flesh")
     pattern("wrench", " IP/ PI/P  ")
     pattern("energizing_orb", "GGG/GDG/HHH", G="#powah:glass")
     for item, block in STORAGE.items():
@@ -67,6 +72,10 @@ def machines(i, tier):
     cap = TINY if i == 0 else powah("capacitor_" + tier)
     mat = ["minecraft:iron_nugget", IRON, powah("steel_energized"), *map(powah, GEMS)][i]
     case = mat if i else P
+    cell, gate = f"ender_cell_{tier}", f"ender_gate_{tier}"
+    for item, medium, count in ((cell, mat, 1), (gate, powah(f"energy_cable_{tier}"), 4)):
+        pattern(item, "OXO/XEX/OXO", count, O="minecraft:obsidian", E=powah("ender_core"), X=medium)
+        mix(item, [powah(item)], suffix="_reset")
     if i >= 2:
         pattern("capacitor_" + tier, "PMP/MLM/PMP", 2 if i < 4 else 1, M=mat)
     for name, base in [("furnator", "furnace"), ("magmator", "bucket")]:
@@ -87,7 +96,13 @@ def machines(i, tier):
         pattern(f"battery_{tier}", "PMP/CRC/PUP", C=LARGE if i == 1 else cap, M=mat, U=prior("battery", ""))
     else:
         pattern("battery_starter", "PBP/BRB/PBP")
+    if i:
+        pattern(f"reactor_{tier}", "UCU/CAC/UCU", 4, A=powah("uraninite"),
+                C=LARGE if i == 1 else cap, U=prior("reactor", ""))
+    else:
+        pattern("reactor_starter", "ACA/CDC/ACA", 4, A=powah("uraninite"), C=cap)
     pattern(f"energy_discharger_{tier}", "PCP/PDP/PCP", C=cap)
+    pattern(f"player_transmitter_{tier}", " U /CDC/ V ", C=cap, U=prior("player_transmitter", powah("player_aerial_pearl")))
     pattern(f"energy_hopper_{tier}", "PPP/CDC/PUP", C=cap, U=prior("energy_hopper", "minecraft:hopper"))
 
 

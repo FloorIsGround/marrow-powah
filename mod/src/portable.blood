@@ -5,7 +5,7 @@ pub const MACHINE_STATE: str = "powah:machine_v1"
 pub fn should_drop(s: Spec, e: marrow.BlockBreakCommittedEvent) -> bool {
     if (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_PLAYER) == 0 || e.player_id == 0
         || (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CREATIVE) != 0 { return false }
-    if (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CAN_HARVEST) != 0 { return s.capacity() != 0 }
+    if (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_CAN_HARVEST) != 0 { return s.capacity() != 0 || s.shared() }
     (e.flags & marrow.BLOCK_BREAK_COMMITTED_FLAG_QUEUED) != 0 && e.held_item_hash == prim.id_hash_full("powah:wrench")
 }
 
@@ -13,6 +13,14 @@ pub fn should_drop(s: Spec, e: marrow.BlockBreakCommittedEvent) -> bool {
 // inventory contents, viewers and the old address never move with it.
 pub fn machine_item(u: Unit) -> Option<Stack> {
     let a = item(u.block, 1)
+    if u.s.kind == REACTOR { return .Some(move a) }
+    if u.s.shared() && u.frequency.channel > 0 {
+        let patch = component.ComponentPatch.new()
+        patch.set_key("powah:channel", [u.frequency.channel])
+        let .Some(data) = component.encode_patch_checked(patch) else { return .None }
+        a.data = move data
+        return .Some(move a)
+    }
     if u.s.capacity() == 0 || (u.charge == 0 && u.credit == 0 && u.fluid == 0 && u.phase == 0) {
         return .Some(move a)
     }
@@ -37,7 +45,7 @@ pub fn machine_item(u: Unit) -> Option<Stack> {
 }
 
 pub fn unpack_machine(mut u: Unit, a: Stack) -> bool {
-    if u.retire || u.block != a.id || u.s.capacity() == 0 || u.charge != 0 || u.credit != 0 || u.phase != 0
+    if u.s.kind == REACTOR || u.retire || u.block != a.id || u.s.capacity() == 0 || u.charge != 0 || u.credit != 0 || u.phase != 0
         || u.piece != 0 || u.fluid != 0 || a.data.is_empty() { return false }
     if u.s.kind == CELL {
         let .Some(fe) = a.fe() else { return false }

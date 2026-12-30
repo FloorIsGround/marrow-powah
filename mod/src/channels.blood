@@ -1,0 +1,198 @@
+namespace powah
+
+// Storage belongs to a persistent player UUID and channel, independent
+// of loaded endpoints. An item can carry the dial setting, never access
+// rights or a copy of the shared balance.
+pub const MAX_CHANNELS: u64 = 65536
+pub const MAX_CHANNEL_FE: u64 = 1000000000000
+
+@derive(Copy, Eq, Hash)
+pub struct Frequency {
+    pub hi: u64
+    pub lo: u64
+    pub channel: u8
+}
+
+pub fn unassigned() -> Frequency { Frequency { hi: 0, lo: 0, channel: 0 } }
+
+pub fn Frequency.bound(f: Frequency) -> bool { f.hi != 0 || f.lo != 0 }
+
+pub fn Frequency.mine(f: Frequency, owner: (u64, u64)) -> bool {
+    f.bound() && owner == (f.hi, f.lo)
+}
+
+pub fn Frequency.valid(f: Frequency) -> bool { f.bound() && f.channel < 12 }
+
+pub fn Spec.shared(s: Spec) -> bool { s.kind == ENDER_CELL || s.kind == GATE }
+
+pub fn Spec.personal(s: Spec) -> bool { s.shared() || s.kind == TRANSMITTER }
+
+pub fn Spec.channels(s: Spec) -> u8 {
+    if !s.shared() { return 0 }
+    match s.tier { 0 => 1, 1 => 2, 2 => 3, 3 => 5, 4 => 7, 5 => 9, 6 => 12, _ => 0 }
+}
+
+@derive(Copy, Eq)
+pub struct Balance {
+    pub fe: u64
+    pub cap: u64
+}
+
+pub fn zero_balance() -> Balance { Balance { fe: 0, cap: 0 } }
+
+pub fn Balance.valid(b: Balance) -> bool {
+    b.cap > 0 && b.cap <= MAX_CHANNEL_FE && b.cap % 1000000 == 0 && b.fe <= b.cap
+}
+
+@derive(Copy, Eq)
+pub struct Store {
+    pub key: Frequency
+    pub amount: Balance
+}
+
+pub fn Grid.balance(g: Grid, i: u64) -> Balance {
+    if g.members[i].s.kind == REACTOR {
+        let .Some(k) = g.core(i) else { return zero_balance() }
+        return Balance { fe: g.members[k].charge, cap: g.members[k].s.capacity() }
+    }
+    if g.members[i].s.shared() {
+        let .Some(k) = g.accounts.lookup(g.members[i].frequency) else { return zero_balance() }
+        return g.stores[k].amount
+    }
+    Balance { fe: g.members[i].charge, cap: g.members[i].s.capacity() }
+}
+
+pub fn Grid.reservoir_id(g: Grid, i: u64) -> u64 {
+    if g.members[i].s.kind == REACTOR { return g.core(i) ?? i }
+    if g.members[i].s.shared() {
+        if g.accounts.lookup(g.members[i].frequency) is .Some(k) { return MAX_UNITS + k }
+    }
+    i
+}
+
+pub fn Grid.allow(g: Grid, i: u64, incoming: bool, face: u8) -> u64 {
+    g.members[i].limit_face(incoming, face, g.now, g.balance(i))
+}
+
+pub fn Grid.account(mut g: Grid, i: u64, incoming: bool, face: u8, amount: u64) {
+    if amount == 0 { return }
+    if g.members[i].s.kind == REACTOR {
+        let .Some(k) = g.core(i) else { return }
+        if incoming || amount > g.members[k].charge { return }
+        g.members[k].charge -= amount
+        g.members[k].changed()
+    }
+    if g.members[i].s.shared() {
+        let .Some(k) = g.accounts.lookup(g.members[i].frequency) else { return }
+        let b = g.stores[k].amount
+        if incoming { b.fe += amount } else { b.fe -= amount }
+        g.stores[k].amount = b
+        g.members[i].gauge = b
+    }
+    g.members[i].record(incoming, face, g.now, amount)
+    g.dirty = true
+}
+
+pub fn Grid.add_channel(mut g: Grid, key: Frequency, b: Balance) -> bool {
+    if !key.valid() || !b.valid() || g.accounts.contains(key) || g.stores.len() >= MAX_CHANNELS { return false }
+    let k = g.stores.len()
+    g.stores.push(Store { key, amount: b })
+    let _ = g.accounts.insert(key, k)
+    g.dirty = true
+    true
+}
+
+pub fn Grid.offer_cell(g: Grid, key: Frequency, a: Stack) -> Option<Balance> {
+    if !key.valid() || !a.valid() || a.count != 1 { return .None }
+    let capacity = if battery_tier(a.id) is .Some(grade) { spec(CELL, grade).capacity() }
+        else if identify(a.id) is .Some(s) { if s.kind == CELL { s.capacity() } else { 0u64 } }
+        else { 0u64 }
+    let .Some(fe) = a.fe() else { return .None }
+    if capacity == 0 || fe > capacity { return .None }
+    if !a.data.is_empty() {
+        let .Some(p) = a.patch() else { return .None }
+        let _ = p.clear_key(component.KEY_ENERGY)
+        let _ = p.clear_key(component.KEY_BAR)
+        let _ = p.clear_key(CHARGING)
+        if !p.is_empty() { return .None }
+    }
+    let next = Balance { fe, cap: capacity }
+    if g.accounts.lookup(key) is .Some(k) {
+        let current = g.stores[k].amount
+        if current.cap > MAX_CHANNEL_FE - capacity { return .None }
+        next.fe += current.fe
+        next.cap += current.cap
+    } else if g.stores.len() >= MAX_CHANNELS { return .None }
+    if next.valid() { .Some(next) } else { .None }
+}
+
+pub fn Unit.accessible(u: Unit, pid: u32) -> bool needs { marrow.WorldRead } {
+    if !u.s.personal() { return true }
+    let .Some(owner) = marrow.WorldRead.player_uuid(pid) else { return false }
+    u.frequency.mine(owner)
+}
+
+pub fn Unit.bind_channel(mut u: Unit, pid: u32, meta: u32) -> bool needs { marrow.WorldRead } {
+    if !u.s.personal() || pid == 0 || u.frequency.bound() { return false }
+    let .Some((hi, lo)) = marrow.WorldRead.player_uuid(pid) else { return false }
+    if hi == 0 && lo == 0 { return false }
+    let key = Frequency { hi, lo, channel: 0 }
+    if meta != 0 && read_item(handle(u.block, 1, meta)) is .Some(a) {
+        if a.patch() is .Some(props) {
+            if props.get_payload("powah:channel") is .Some(raw) {
+                if raw.len() == 1 && raw[0] < u.s.channels() { key.channel = raw[0] }
+            }
+        }
+    }
+    u.frequency = key
+    u.placed = true
+    u.changed()
+    true
+}
+
+pub fn Grid.install_cell(mut g: Grid, i: u64, pid: u32, slot: u16) -> bool
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if g.members[i].s.kind != ENDER_CELL || !g.members[i].accessible(pid) || slot > 35 { return false }
+    let key = g.members[i].frequency
+    let h = marrow.WorldRead.player_slot_get(pid, slot)
+    let .Some(a) = read_item(h) else { return false }
+    let .Some(next) = g.offer_cell(key, a) else { return false }
+    if player_move(pid, slot, h, -1, false) != -1 { return false }
+    if g.accounts.lookup(key) is .Some(k) {
+        g.stores[k].amount = next
+    } else if !g.add_channel(key, next) {
+        if player_move(pid, slot, h, 1, false) != 1 { marrow.Core.log(.Error, "Powah could not return channel upgrade") }
+        return false
+    }
+    g.members[i].gauge = next
+    g.members[i].changed()
+    g.dirty = true
+    true
+}
+
+pub fn Grid.update_gauge(mut g: Grid, i: u64) {
+    if !g.members[i].s.shared() { return }
+    let b = g.balance(i)
+    if g.members[i].gauge != b {
+        g.members[i].gauge = b
+        g.members[i].changed()
+    }
+}
+
+pub fn Grid.charge_from_channel(mut g: Grid, i: u64) {
+    if !g.members[i].active { return }
+    let .Some(k) = g.accounts.lookup(g.members[i].frequency) else { return }
+    let rate = g.members[i].s.rate()
+    for j in 0u64..g.members[i].slots.len() {
+        if g.stores[k].amount.fe == 0 { break }
+        let cap = g.members[i].inputs[j].cap
+        if cap == 0 { continue }
+        let limit = std.num.min(g.stores[k].amount.fe, rate)
+        let paid = transfer_item(mut g.members[i].slots[j], cap, limit, false)
+        if paid > 0 {
+            g.stores[k].amount.fe -= paid
+            g.members[i].changed()
+            g.dirty = true
+        }
+    }
+}

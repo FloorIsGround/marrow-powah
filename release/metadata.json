@@ -3,7 +3,7 @@
   "module": "mod",
   "name": "Powah! (Rearchitected)",
   "id": "powah",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "side": "both",
   "install": "Install on both client and server",
   "sdk": "^0.3.26",
@@ -18,7 +18,7 @@
     "Machine",
     "Save"
   ],
-  "license": "LGPL-3.0-only",
+  "license": "MIT AND LGPL-3.0-only",
   "definitions": {
     "block": 106,
     "item": 144,
@@ -28,8 +28,8 @@
   },
   "upstream": "https://www.curseforge.com/minecraft/mc-mods/powah-rearchitected/files/8025339",
   "proof": "https://www.curseforge.com/minecraft/mc-mods/powah-rearchitected/license",
-  "upstream_license": "LGPL-3.0-only",
-  "source_commit": "a717bebc796a6e41fba897dc73237ce18ac3ae78",
+  "upstream_license": "MIT AND LGPL-3.0-only",
+  "source_commit": "de0906189733535a32e274ecbcc528e8ae8bb9b2",
   "shots": [
     {
       "id": "infusion",

@@ -5,7 +5,7 @@ An unofficial, clean-room Blood port of [Powah! (Rearchitected)](https://github.
 <!-- release-gallery -->
 ![Four Energizing Rods beaming power into an Energizing Orb around an emerald in a workshop.](docs/media/infusion.png)
 
-[Download 0.1.1](https://github.com/FloorIsGround/marrow-powah/releases/tag/v0.1.1) · Install on both client and server · [Release checks](release/README.md)
+[Download 0.1.2](https://github.com/FloorIsGround/marrow-powah/releases/tag/v0.1.2) · Install on both client and server · [Release checks](release/README.md)
 
 <details>
 <summary>More gameplay screenshots</summary>

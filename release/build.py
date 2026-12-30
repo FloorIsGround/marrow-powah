@@ -45,10 +45,15 @@ def check_notices(folder, spdx):
 
     standard = {"LGPL": "7b3ee35820a089523b4d31482806e1a0c3db035f7ab1856d167d61d89876b480",
                 "GPL": "dfe92cd64d2a43540f4848c797ca65a9948ac5d52e760c5cc3e0c0166fd8b49f"}
-    if spdx not in ("LGPL-3.0-only", "LGPL-3.0-or-later"):
+    if spdx not in ("LGPL-3.0-only", "LGPL-3.0-or-later",
+                    "MIT AND LGPL-3.0-only", "MIT AND LGPL-3.0-or-later"):
         raise ValueError("Review the LGPL version")
     if not (folder / "LICENSE").is_file() or spdx not in (folder / "NOTICE").read_text():
         raise ValueError("Missing package license or SPDX notice")
+    if spdx.startswith("MIT AND "):
+        mit = folder / "LICENSE-MIT"
+        if not mit.is_file() or "Permission is hereby granted, free of charge" not in mit.read_text(encoding="utf-8"):
+            raise ValueError("Missing MIT license text for split-licensed package")
     found = set()
     for path in folder.iterdir():
         if not path.name.startswith(("LICENSE", "LICENCE", "COPYING")) or not path.is_file():

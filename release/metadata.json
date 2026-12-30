@@ -3,7 +3,7 @@
   "module": "mod",
   "name": "Powah! (Rearchitected)",
   "id": "powah",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "side": "both",
   "install": "Install on both client and server",
   "sdk": "^0.3.26",
@@ -29,7 +29,7 @@
   "upstream": "https://www.curseforge.com/minecraft/mc-mods/powah-rearchitected/files/8025339",
   "proof": "https://www.curseforge.com/minecraft/mc-mods/powah-rearchitected/license",
   "upstream_license": "MIT AND LGPL-3.0-only",
-  "source_commit": "de0906189733535a32e274ecbcc528e8ae8bb9b2",
+  "source_commit": "1d41ff2b56a64b7d7608937596e8c44675e083bb",
   "shots": [
     {
       "id": "infusion",
@@ -69,7 +69,7 @@
   "authors": "owmii, Technici4n, shartte and contributors",
   "summary": "Generate, store, route and transmit Forge Energy across seven tiers, from Starter Furnators and Energizing Orbs to multiblock Reactors and private Ender networks.",
   "use": "Open the 49-page Powah Field Manual in-game for recipes, tier stats and wiring guides. Connect generators, cells and machines with Energy Cables or wireless Ender Gates.",
-  "limit": "Uses native Marrow screens and an independently authored Field Manual instead of Lollipop, GuideME, Cloth Config or JEI. Omits the broken ender_core.png.mcmeta sidecar so the Ender Core uses its static 16×16 texture. Optional Marrow Sim Host support covers closed self-contained progress only; no NeoForge save migration.",
+  "limit": "Uses native Marrow screens and an independently authored Field Manual instead of Lollipop, GuideME, Cloth Config or JEI. Omits the broken ender_core.png.mcmeta sidecar so the Ender Core uses its static 16×16 texture. Optional Pulse (pulse 0.1.0+) support covers closed self-contained progress only; no NeoForge save migration.",
   "credit": "Original clean-room Blood implementation is MIT licensed (LICENSE-MIT). Original mod by owmii and Powah! (Rearchitected) by Technici4n, shartte and contributors, with 164 unchanged gameplay textures and 13 animation sidecars by Cyn and SammySemicolon under LGPL-3.0-only (effective combined license: LGPL-3.0-only). Includes LICENSE, LICENSE-MIT, LICENSE-LGPL, LICENSE-GPL, and NOTICE.",
   "check": "Four gallery runs verified Energizing Orb infusion, Starter cable delivery, all seven generator and Energy Cell tiers, the 3×4×3 Blazing Reactor multiblock and interface, and the native 49-page Field Manual."
 }

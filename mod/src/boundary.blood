@@ -40,6 +40,7 @@ pub fn Spec.access(s: Spec, domain: u64) -> u8 {
     if domain == marrow.PORT_DOMAIN_ITEM && s.slots() > 0 { return marrow.PORT_ACCESS_BOTH }
     if domain == marrow.PORT_DOMAIN_FLUID && s.liquid() != 0 { return marrow.PORT_ACCESS_INSERT }
     if domain != marrow.PORT_DOMAIN_ENERGY { return 0 }
+    if s.endless() { return marrow.PORT_ACCESS_EXTRACT }
     if s.kind == CABLE || s.kind == CELL || s.shared() { return marrow.PORT_ACCESS_BOTH }
     if s.can_receive() { return marrow.PORT_ACCESS_INSERT }
     if s.can_send() { return marrow.PORT_ACCESS_EXTRACT }

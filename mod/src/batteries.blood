@@ -155,7 +155,7 @@ pub fn pocket_slot(i: u16) -> u16 { if i == 36 { 40 } else { i } }
 // is not a portable source until it is back in a live player's inventory.
 pub fn device_request(id: u64, fallback: u64) -> u64 {
     if battery_tier(id) is .Some(_) { return 0 }
-    if identify(id) is .Some(s) { return if s.kind == CELL { s.rate() } else { 0u64 } }
+    if identify(id) is .Some(s) { return if s.item_capacity() > 0 { s.rate() } else { 0u64 } }
     fallback
 }
 

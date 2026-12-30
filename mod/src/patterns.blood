@@ -52,7 +52,7 @@ pub const TRANSFORMATIONS: [OrbRecipe; 16] = [
         product: Infusion { cost: 100000, result: 0x5980BC1D9008F7C7u64, number: 10 } },
 ]
 
-pub const ICONS: [u64; 173] = [
+pub const ICONS: [u64; 174] = [
     0u64,
     0xD35637B837FB8D32u64, // minecraft:blaze_powder
     0xFD770FC5E9DCF422u64, // minecraft:blaze_rod
@@ -150,6 +150,7 @@ pub const ICONS: [u64; 173] = [
     0x2A1C03EB4A9144E9u64, // powah:energy_cable_starter
     0xAD150705724D93DEu64, // powah:energy_cell_basic
     0xA1367C09D6768028u64, // powah:energy_cell_blazing
+    0x8993F24588FE6C5Bu64, // powah:energy_cell_creative
     0x29A83C9FF1A33E74u64, // powah:energy_cell_hardened
     0x08B7E621A3F671A2u64, // powah:energy_cell_niotic
     0x3F7852CDB19FE29Au64, // powah:energy_cell_nitro
@@ -326,6 +327,7 @@ pub fn icon_label(id: u64) -> str {
         0x2A1C03EB4A9144E9u64 => "Energy Cable (Starter)",
         0xAD150705724D93DEu64 => "Energy Cell (Basic)",
         0xA1367C09D6768028u64 => "Energy Cell (Blazing)",
+        0x8993F24588FE6C5Bu64 => "Energy Cell (Creative)",
         0x29A83C9FF1A33E74u64 => "Energy Cell (Hardened)",
         0x08B7E621A3F671A2u64 => "Energy Cell (Niotic)",
         0x3F7852CDB19FE29Au64 => "Energy Cell (Nitro)",
@@ -410,7 +412,7 @@ pub const PATTERNS: [Pattern; 157] = [
     Pattern { grid: [60, 17, 60, 17, 11, 17, 60, 17, 60], mode: 0, number: 1, output: 30 }, // aerial_pearl
     Pattern { grid: [60, 18, 60, 44, 27, 44, 60, 37, 60], mode: 0, number: 1, output: 31 }, // battery_basic
     Pattern { grid: [60, 52, 60, 46, 27, 46, 60, 33, 60], mode: 0, number: 1, output: 32 }, // battery_blazing
-    Pattern { grid: [60, 157, 60, 47, 27, 47, 60, 31, 60], mode: 0, number: 1, output: 33 }, // battery_hardened
+    Pattern { grid: [60, 158, 60, 47, 27, 47, 60, 31, 60], mode: 0, number: 1, output: 33 }, // battery_hardened
     Pattern { grid: [60, 53, 60, 48, 27, 48, 60, 32, 60], mode: 0, number: 1, output: 34 }, // battery_niotic
     Pattern { grid: [60, 54, 60, 49, 27, 49, 60, 36, 60], mode: 0, number: 1, output: 35 }, // battery_nitro
     Pattern { grid: [60, 55, 60, 50, 27, 50, 60, 34, 60], mode: 0, number: 1, output: 36 }, // battery_spirited
@@ -424,14 +426,14 @@ pub const PATTERNS: [Pattern; 157] = [
     Pattern { grid: [43, 43, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 44 }, // capacitor_basic_large
     Pattern { grid: [43, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 2, output: 45 }, // capacitor_basic_tiny
     Pattern { grid: [60, 52, 60, 52, 44, 52, 60, 52, 60], mode: 0, number: 2, output: 46 }, // capacitor_blazing
-    Pattern { grid: [60, 157, 60, 157, 44, 157, 60, 157, 60], mode: 0, number: 2, output: 47 }, // capacitor_hardened
+    Pattern { grid: [60, 158, 60, 158, 44, 158, 60, 158, 60], mode: 0, number: 2, output: 47 }, // capacitor_hardened
     Pattern { grid: [60, 53, 60, 53, 44, 53, 60, 53, 60], mode: 0, number: 1, output: 48 }, // capacitor_niotic
     Pattern { grid: [60, 54, 60, 54, 44, 54, 60, 54, 60], mode: 0, number: 1, output: 49 }, // capacitor_nitro
     Pattern { grid: [60, 55, 60, 55, 44, 55, 60, 55, 60], mode: 0, number: 1, output: 50 }, // capacitor_spirited
     Pattern { grid: [41, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 52 }, // crystal_blazing_split
-    Pattern { grid: [131, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 53 }, // crystal_niotic_split
-    Pattern { grid: [132, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 54 }, // crystal_nitro_split
-    Pattern { grid: [156, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 55 }, // crystal_spirited_split
+    Pattern { grid: [132, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 53 }, // crystal_niotic_split
+    Pattern { grid: [133, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 54 }, // crystal_nitro_split
+    Pattern { grid: [157, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 55 }, // crystal_spirited_split
     Pattern { grid: [18, 62, 18, 61, 0, 61, 18, 62, 18], mode: 0, number: 1, output: 59 }, // dielectric_casing
     Pattern { grid: [7, 7, 7, 6, 6, 21, 0, 0, 0], mode: 1, number: 24, output: 60 }, // dielectric_paste
     Pattern { grid: [7, 7, 6, 1, 0, 0, 0, 0, 0], mode: 1, number: 16, output: 60 }, // dielectric_paste_blaze
@@ -443,7 +445,7 @@ pub const PATTERNS: [Pattern; 157] = [
     Pattern { grid: [64, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 64 }, // ender_cell_basic_reset
     Pattern { grid: [23, 52, 23, 52, 71, 52, 23, 52, 23], mode: 0, number: 1, output: 65 }, // ender_cell_blazing
     Pattern { grid: [65, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 65 }, // ender_cell_blazing_reset
-    Pattern { grid: [23, 157, 23, 157, 71, 157, 23, 157, 23], mode: 0, number: 1, output: 66 }, // ender_cell_hardened
+    Pattern { grid: [23, 158, 23, 158, 71, 158, 23, 158, 23], mode: 0, number: 1, output: 66 }, // ender_cell_hardened
     Pattern { grid: [66, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 66 }, // ender_cell_hardened_reset
     Pattern { grid: [23, 53, 23, 53, 71, 53, 23, 53, 23], mode: 0, number: 1, output: 67 }, // ender_cell_niotic
     Pattern { grid: [67, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 67 }, // ender_cell_niotic_reset
@@ -467,7 +469,7 @@ pub const PATTERNS: [Pattern; 157] = [
     Pattern { grid: [77, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 77 }, // ender_gate_spirited_reset
     Pattern { grid: [23, 94, 23, 94, 71, 94, 23, 94, 23], mode: 0, number: 4, output: 78 }, // ender_gate_starter
     Pattern { grid: [78, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 1, output: 78 }, // ender_gate_starter_reset
-    Pattern { grid: [157, 157, 157, 157, 157, 157, 157, 157, 157], mode: 1, number: 1, output: 79 }, // energized_steel_block
+    Pattern { grid: [158, 158, 158, 158, 158, 158, 158, 158, 158], mode: 1, number: 1, output: 79 }, // energized_steel_block
     Pattern { grid: [13, 13, 13, 13, 59, 13, 62, 62, 62], mode: 0, number: 1, output: 80 }, // energizing_orb
     Pattern { grid: [0, 25, 0, 43, 59, 43, 0, 87, 0], mode: 0, number: 1, output: 81 }, // energizing_rod_basic
     Pattern { grid: [0, 25, 0, 46, 59, 46, 0, 83, 0], mode: 0, number: 1, output: 82 }, // energizing_rod_blazing
@@ -480,7 +482,7 @@ pub const PATTERNS: [Pattern; 157] = [
     Pattern { grid: [62, 62, 62, 94, 43, 94, 62, 62, 62], mode: 0, number: 6, output: 88 }, // energy_cable_basic_upgrade
     Pattern { grid: [62, 62, 62, 52, 46, 52, 62, 62, 62], mode: 0, number: 12, output: 89 }, // energy_cable_blazing
     Pattern { grid: [62, 62, 62, 90, 46, 90, 62, 62, 62], mode: 0, number: 6, output: 89 }, // energy_cable_blazing_upgrade
-    Pattern { grid: [62, 62, 62, 157, 47, 157, 62, 62, 62], mode: 0, number: 12, output: 90 }, // energy_cable_hardened
+    Pattern { grid: [62, 62, 62, 158, 47, 158, 62, 62, 62], mode: 0, number: 12, output: 90 }, // energy_cable_hardened
     Pattern { grid: [62, 62, 62, 88, 47, 88, 62, 62, 62], mode: 0, number: 6, output: 90 }, // energy_cable_hardened_upgrade
     Pattern { grid: [62, 62, 62, 53, 48, 53, 62, 62, 62], mode: 0, number: 12, output: 91 }, // energy_cable_niotic
     Pattern { grid: [62, 62, 62, 89, 48, 89, 62, 62, 62], mode: 0, number: 6, output: 91 }, // energy_cable_niotic_upgrade
@@ -490,80 +492,80 @@ pub const PATTERNS: [Pattern; 157] = [
     Pattern { grid: [62, 62, 62, 91, 50, 91, 62, 62, 62], mode: 0, number: 6, output: 93 }, // energy_cable_spirited_upgrade
     Pattern { grid: [62, 62, 62, 19, 45, 19, 62, 62, 62], mode: 0, number: 12, output: 94 }, // energy_cable_starter
     Pattern { grid: [18, 43, 18, 43, 59, 43, 18, 43, 18], mode: 0, number: 1, output: 95 }, // energy_cell_basic
-    Pattern { grid: [18, 18, 18, 101, 59, 101, 18, 18, 18], mode: 0, number: 1, output: 95 }, // energy_cell_basic_upgrade
-    Pattern { grid: [52, 46, 52, 97, 59, 97, 52, 46, 52], mode: 0, number: 1, output: 96 }, // energy_cell_blazing_upgrade
-    Pattern { grid: [157, 47, 157, 95, 59, 95, 157, 47, 157], mode: 0, number: 1, output: 97 }, // energy_cell_hardened_upgrade
-    Pattern { grid: [53, 48, 53, 96, 59, 96, 53, 48, 53], mode: 0, number: 1, output: 98 }, // energy_cell_niotic_upgrade
-    Pattern { grid: [54, 49, 54, 100, 59, 100, 54, 49, 54], mode: 0, number: 1, output: 99 }, // energy_cell_nitro_upgrade
-    Pattern { grid: [55, 50, 55, 98, 59, 98, 55, 50, 55], mode: 0, number: 1, output: 100 }, // energy_cell_spirited_upgrade
-    Pattern { grid: [18, 45, 18, 45, 59, 45, 18, 45, 18], mode: 0, number: 1, output: 101 }, // energy_cell_starter
-    Pattern { grid: [60, 43, 60, 60, 59, 60, 60, 43, 60], mode: 0, number: 1, output: 102 }, // energy_discharger_basic
-    Pattern { grid: [60, 46, 60, 60, 59, 60, 60, 46, 60], mode: 0, number: 1, output: 103 }, // energy_discharger_blazing
-    Pattern { grid: [60, 47, 60, 60, 59, 60, 60, 47, 60], mode: 0, number: 1, output: 104 }, // energy_discharger_hardened
-    Pattern { grid: [60, 48, 60, 60, 59, 60, 60, 48, 60], mode: 0, number: 1, output: 105 }, // energy_discharger_niotic
-    Pattern { grid: [60, 49, 60, 60, 59, 60, 60, 49, 60], mode: 0, number: 1, output: 106 }, // energy_discharger_nitro
-    Pattern { grid: [60, 50, 60, 60, 59, 60, 60, 50, 60], mode: 0, number: 1, output: 107 }, // energy_discharger_spirited
-    Pattern { grid: [60, 45, 60, 60, 59, 60, 60, 45, 60], mode: 0, number: 1, output: 108 }, // energy_discharger_starter
-    Pattern { grid: [60, 60, 60, 43, 59, 43, 60, 115, 60], mode: 0, number: 1, output: 109 }, // energy_hopper_basic
-    Pattern { grid: [60, 60, 60, 46, 59, 46, 60, 111, 60], mode: 0, number: 1, output: 110 }, // energy_hopper_blazing
-    Pattern { grid: [60, 60, 60, 47, 59, 47, 60, 109, 60], mode: 0, number: 1, output: 111 }, // energy_hopper_hardened
-    Pattern { grid: [60, 60, 60, 48, 59, 48, 60, 110, 60], mode: 0, number: 1, output: 112 }, // energy_hopper_niotic
-    Pattern { grid: [60, 60, 60, 49, 59, 49, 60, 114, 60], mode: 0, number: 1, output: 113 }, // energy_hopper_nitro
-    Pattern { grid: [60, 60, 60, 50, 59, 50, 60, 112, 60], mode: 0, number: 1, output: 114 }, // energy_hopper_spirited
-    Pattern { grid: [60, 60, 60, 45, 59, 45, 60, 16, 60], mode: 0, number: 1, output: 115 }, // energy_hopper_starter
-    Pattern { grid: [18, 18, 18, 43, 59, 43, 18, 122, 18], mode: 0, number: 1, output: 116 }, // furnator_basic
-    Pattern { grid: [52, 52, 52, 46, 59, 46, 52, 118, 52], mode: 0, number: 1, output: 117 }, // furnator_blazing
-    Pattern { grid: [157, 157, 157, 47, 59, 47, 157, 116, 157], mode: 0, number: 1, output: 118 }, // furnator_hardened
-    Pattern { grid: [53, 53, 53, 48, 59, 48, 53, 117, 53], mode: 0, number: 1, output: 119 }, // furnator_niotic
-    Pattern { grid: [54, 54, 54, 49, 59, 49, 54, 121, 54], mode: 0, number: 1, output: 120 }, // furnator_nitro
-    Pattern { grid: [55, 55, 55, 50, 59, 50, 55, 119, 55], mode: 0, number: 1, output: 121 }, // furnator_spirited
-    Pattern { grid: [60, 60, 60, 45, 59, 45, 60, 12, 60], mode: 0, number: 1, output: 122 }, // furnator_starter
-    Pattern { grid: [18, 18, 18, 43, 59, 43, 18, 130, 18], mode: 0, number: 1, output: 124 }, // magmator_basic
-    Pattern { grid: [52, 52, 52, 46, 59, 46, 52, 126, 52], mode: 0, number: 1, output: 125 }, // magmator_blazing
-    Pattern { grid: [157, 157, 157, 47, 59, 47, 157, 124, 157], mode: 0, number: 1, output: 126 }, // magmator_hardened
-    Pattern { grid: [53, 53, 53, 48, 59, 48, 53, 125, 53], mode: 0, number: 1, output: 127 }, // magmator_niotic
-    Pattern { grid: [54, 54, 54, 49, 59, 49, 54, 129, 54], mode: 0, number: 1, output: 128 }, // magmator_nitro
-    Pattern { grid: [55, 55, 55, 50, 59, 50, 55, 127, 55], mode: 0, number: 1, output: 129 }, // magmator_spirited
-    Pattern { grid: [60, 60, 60, 45, 59, 45, 60, 5, 60], mode: 0, number: 1, output: 130 }, // magmator_starter
-    Pattern { grid: [53, 53, 53, 53, 53, 53, 53, 53, 53], mode: 1, number: 1, output: 131 }, // niotic_crystal_block
-    Pattern { grid: [54, 54, 54, 54, 54, 54, 54, 54, 54], mode: 1, number: 1, output: 132 }, // nitro_crystal_block
-    Pattern { grid: [60, 20, 60, 20, 14, 20, 60, 20, 60], mode: 0, number: 1, output: 133 }, // photoelectric_pane
-    Pattern { grid: [0, 141, 0, 43, 59, 43, 0, 61, 0], mode: 0, number: 1, output: 135 }, // player_transmitter_basic
-    Pattern { grid: [0, 137, 0, 46, 59, 46, 0, 61, 0], mode: 0, number: 1, output: 136 }, // player_transmitter_blazing
-    Pattern { grid: [0, 135, 0, 47, 59, 47, 0, 61, 0], mode: 0, number: 1, output: 137 }, // player_transmitter_hardened
-    Pattern { grid: [0, 136, 0, 48, 59, 48, 0, 61, 0], mode: 0, number: 1, output: 138 }, // player_transmitter_niotic
-    Pattern { grid: [0, 140, 0, 49, 59, 49, 0, 61, 0], mode: 0, number: 1, output: 139 }, // player_transmitter_nitro
-    Pattern { grid: [0, 138, 0, 50, 59, 50, 0, 61, 0], mode: 0, number: 1, output: 140 }, // player_transmitter_spirited
-    Pattern { grid: [0, 134, 0, 45, 59, 45, 0, 61, 0], mode: 0, number: 1, output: 141 }, // player_transmitter_starter
-    Pattern { grid: [148, 44, 148, 44, 166, 44, 148, 44, 148], mode: 0, number: 4, output: 142 }, // reactor_basic
-    Pattern { grid: [144, 46, 144, 46, 166, 46, 144, 46, 144], mode: 0, number: 4, output: 143 }, // reactor_blazing
-    Pattern { grid: [142, 47, 142, 47, 166, 47, 142, 47, 142], mode: 0, number: 4, output: 144 }, // reactor_hardened
-    Pattern { grid: [143, 48, 143, 48, 166, 48, 143, 48, 143], mode: 0, number: 4, output: 145 }, // reactor_niotic
-    Pattern { grid: [147, 49, 147, 49, 166, 49, 147, 49, 147], mode: 0, number: 4, output: 146 }, // reactor_nitro
-    Pattern { grid: [145, 50, 145, 50, 166, 50, 145, 50, 145], mode: 0, number: 4, output: 147 }, // reactor_spirited
-    Pattern { grid: [166, 45, 166, 45, 59, 45, 166, 45, 166], mode: 0, number: 4, output: 148 }, // reactor_starter
-    Pattern { grid: [155, 155, 155, 43, 59, 43, 18, 18, 18], mode: 0, number: 1, output: 149 }, // solar_panel_basic
-    Pattern { grid: [151, 151, 151, 46, 59, 46, 52, 52, 52], mode: 0, number: 1, output: 150 }, // solar_panel_blazing
-    Pattern { grid: [149, 149, 149, 47, 59, 47, 157, 157, 157], mode: 0, number: 1, output: 151 }, // solar_panel_hardened
-    Pattern { grid: [150, 150, 150, 48, 59, 48, 53, 53, 53], mode: 0, number: 1, output: 152 }, // solar_panel_niotic
-    Pattern { grid: [154, 154, 154, 49, 59, 49, 54, 54, 54], mode: 0, number: 1, output: 153 }, // solar_panel_nitro
-    Pattern { grid: [152, 152, 152, 50, 59, 50, 55, 55, 55], mode: 0, number: 1, output: 154 }, // solar_panel_spirited
-    Pattern { grid: [133, 133, 133, 45, 59, 45, 60, 60, 60], mode: 0, number: 1, output: 155 }, // solar_panel_starter
-    Pattern { grid: [55, 55, 55, 55, 55, 55, 55, 55, 55], mode: 1, number: 1, output: 156 }, // spirited_crystal_block
-    Pattern { grid: [79, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 157 }, // steel_energized_split
-    Pattern { grid: [60, 18, 60, 43, 59, 43, 165, 164, 165], mode: 0, number: 1, output: 158 }, // thermo_generator_basic
-    Pattern { grid: [60, 52, 60, 46, 59, 46, 165, 160, 165], mode: 0, number: 1, output: 159 }, // thermo_generator_blazing
-    Pattern { grid: [60, 157, 60, 47, 59, 47, 165, 158, 165], mode: 0, number: 1, output: 160 }, // thermo_generator_hardened
-    Pattern { grid: [60, 53, 60, 48, 59, 48, 165, 159, 165], mode: 0, number: 1, output: 161 }, // thermo_generator_niotic
-    Pattern { grid: [60, 54, 60, 49, 59, 49, 165, 163, 165], mode: 0, number: 1, output: 162 }, // thermo_generator_nitro
-    Pattern { grid: [60, 55, 60, 50, 59, 50, 165, 161, 165], mode: 0, number: 1, output: 163 }, // thermo_generator_spirited
-    Pattern { grid: [60, 60, 60, 45, 59, 45, 165, 165, 165], mode: 0, number: 1, output: 164 }, // thermo_generator_starter
-    Pattern { grid: [1, 26, 1, 26, 45, 26, 1, 26, 1], mode: 0, number: 1, output: 165 }, // thermoelectric_plate
-    Pattern { grid: [171, 0, 0, 0, 0, 0, 0, 0, 0], mode: 3, number: 1, output: 166 }, // uraninite_blasting
-    Pattern { grid: [171, 0, 0, 0, 0, 0, 0, 0, 0], mode: 2, number: 1, output: 166 }, // uraninite_smelting
-    Pattern { grid: [167, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 166 }, // uraninite_split
-    Pattern { grid: [166, 166, 166, 166, 166, 166, 166, 166, 166], mode: 1, number: 1, output: 167 }, // uraninite_block
-    Pattern { grid: [0, 18, 60, 0, 60, 18, 60, 0, 0], mode: 0, number: 1, output: 172 }, // wrench
+    Pattern { grid: [18, 18, 18, 102, 59, 102, 18, 18, 18], mode: 0, number: 1, output: 95 }, // energy_cell_basic_upgrade
+    Pattern { grid: [52, 46, 52, 98, 59, 98, 52, 46, 52], mode: 0, number: 1, output: 96 }, // energy_cell_blazing_upgrade
+    Pattern { grid: [158, 47, 158, 95, 59, 95, 158, 47, 158], mode: 0, number: 1, output: 98 }, // energy_cell_hardened_upgrade
+    Pattern { grid: [53, 48, 53, 96, 59, 96, 53, 48, 53], mode: 0, number: 1, output: 99 }, // energy_cell_niotic_upgrade
+    Pattern { grid: [54, 49, 54, 101, 59, 101, 54, 49, 54], mode: 0, number: 1, output: 100 }, // energy_cell_nitro_upgrade
+    Pattern { grid: [55, 50, 55, 99, 59, 99, 55, 50, 55], mode: 0, number: 1, output: 101 }, // energy_cell_spirited_upgrade
+    Pattern { grid: [18, 45, 18, 45, 59, 45, 18, 45, 18], mode: 0, number: 1, output: 102 }, // energy_cell_starter
+    Pattern { grid: [60, 43, 60, 60, 59, 60, 60, 43, 60], mode: 0, number: 1, output: 103 }, // energy_discharger_basic
+    Pattern { grid: [60, 46, 60, 60, 59, 60, 60, 46, 60], mode: 0, number: 1, output: 104 }, // energy_discharger_blazing
+    Pattern { grid: [60, 47, 60, 60, 59, 60, 60, 47, 60], mode: 0, number: 1, output: 105 }, // energy_discharger_hardened
+    Pattern { grid: [60, 48, 60, 60, 59, 60, 60, 48, 60], mode: 0, number: 1, output: 106 }, // energy_discharger_niotic
+    Pattern { grid: [60, 49, 60, 60, 59, 60, 60, 49, 60], mode: 0, number: 1, output: 107 }, // energy_discharger_nitro
+    Pattern { grid: [60, 50, 60, 60, 59, 60, 60, 50, 60], mode: 0, number: 1, output: 108 }, // energy_discharger_spirited
+    Pattern { grid: [60, 45, 60, 60, 59, 60, 60, 45, 60], mode: 0, number: 1, output: 109 }, // energy_discharger_starter
+    Pattern { grid: [60, 60, 60, 43, 59, 43, 60, 116, 60], mode: 0, number: 1, output: 110 }, // energy_hopper_basic
+    Pattern { grid: [60, 60, 60, 46, 59, 46, 60, 112, 60], mode: 0, number: 1, output: 111 }, // energy_hopper_blazing
+    Pattern { grid: [60, 60, 60, 47, 59, 47, 60, 110, 60], mode: 0, number: 1, output: 112 }, // energy_hopper_hardened
+    Pattern { grid: [60, 60, 60, 48, 59, 48, 60, 111, 60], mode: 0, number: 1, output: 113 }, // energy_hopper_niotic
+    Pattern { grid: [60, 60, 60, 49, 59, 49, 60, 115, 60], mode: 0, number: 1, output: 114 }, // energy_hopper_nitro
+    Pattern { grid: [60, 60, 60, 50, 59, 50, 60, 113, 60], mode: 0, number: 1, output: 115 }, // energy_hopper_spirited
+    Pattern { grid: [60, 60, 60, 45, 59, 45, 60, 16, 60], mode: 0, number: 1, output: 116 }, // energy_hopper_starter
+    Pattern { grid: [18, 18, 18, 43, 59, 43, 18, 123, 18], mode: 0, number: 1, output: 117 }, // furnator_basic
+    Pattern { grid: [52, 52, 52, 46, 59, 46, 52, 119, 52], mode: 0, number: 1, output: 118 }, // furnator_blazing
+    Pattern { grid: [158, 158, 158, 47, 59, 47, 158, 117, 158], mode: 0, number: 1, output: 119 }, // furnator_hardened
+    Pattern { grid: [53, 53, 53, 48, 59, 48, 53, 118, 53], mode: 0, number: 1, output: 120 }, // furnator_niotic
+    Pattern { grid: [54, 54, 54, 49, 59, 49, 54, 122, 54], mode: 0, number: 1, output: 121 }, // furnator_nitro
+    Pattern { grid: [55, 55, 55, 50, 59, 50, 55, 120, 55], mode: 0, number: 1, output: 122 }, // furnator_spirited
+    Pattern { grid: [60, 60, 60, 45, 59, 45, 60, 12, 60], mode: 0, number: 1, output: 123 }, // furnator_starter
+    Pattern { grid: [18, 18, 18, 43, 59, 43, 18, 131, 18], mode: 0, number: 1, output: 125 }, // magmator_basic
+    Pattern { grid: [52, 52, 52, 46, 59, 46, 52, 127, 52], mode: 0, number: 1, output: 126 }, // magmator_blazing
+    Pattern { grid: [158, 158, 158, 47, 59, 47, 158, 125, 158], mode: 0, number: 1, output: 127 }, // magmator_hardened
+    Pattern { grid: [53, 53, 53, 48, 59, 48, 53, 126, 53], mode: 0, number: 1, output: 128 }, // magmator_niotic
+    Pattern { grid: [54, 54, 54, 49, 59, 49, 54, 130, 54], mode: 0, number: 1, output: 129 }, // magmator_nitro
+    Pattern { grid: [55, 55, 55, 50, 59, 50, 55, 128, 55], mode: 0, number: 1, output: 130 }, // magmator_spirited
+    Pattern { grid: [60, 60, 60, 45, 59, 45, 60, 5, 60], mode: 0, number: 1, output: 131 }, // magmator_starter
+    Pattern { grid: [53, 53, 53, 53, 53, 53, 53, 53, 53], mode: 1, number: 1, output: 132 }, // niotic_crystal_block
+    Pattern { grid: [54, 54, 54, 54, 54, 54, 54, 54, 54], mode: 1, number: 1, output: 133 }, // nitro_crystal_block
+    Pattern { grid: [60, 20, 60, 20, 14, 20, 60, 20, 60], mode: 0, number: 1, output: 134 }, // photoelectric_pane
+    Pattern { grid: [0, 142, 0, 43, 59, 43, 0, 61, 0], mode: 0, number: 1, output: 136 }, // player_transmitter_basic
+    Pattern { grid: [0, 138, 0, 46, 59, 46, 0, 61, 0], mode: 0, number: 1, output: 137 }, // player_transmitter_blazing
+    Pattern { grid: [0, 136, 0, 47, 59, 47, 0, 61, 0], mode: 0, number: 1, output: 138 }, // player_transmitter_hardened
+    Pattern { grid: [0, 137, 0, 48, 59, 48, 0, 61, 0], mode: 0, number: 1, output: 139 }, // player_transmitter_niotic
+    Pattern { grid: [0, 141, 0, 49, 59, 49, 0, 61, 0], mode: 0, number: 1, output: 140 }, // player_transmitter_nitro
+    Pattern { grid: [0, 139, 0, 50, 59, 50, 0, 61, 0], mode: 0, number: 1, output: 141 }, // player_transmitter_spirited
+    Pattern { grid: [0, 135, 0, 45, 59, 45, 0, 61, 0], mode: 0, number: 1, output: 142 }, // player_transmitter_starter
+    Pattern { grid: [149, 44, 149, 44, 167, 44, 149, 44, 149], mode: 0, number: 4, output: 143 }, // reactor_basic
+    Pattern { grid: [145, 46, 145, 46, 167, 46, 145, 46, 145], mode: 0, number: 4, output: 144 }, // reactor_blazing
+    Pattern { grid: [143, 47, 143, 47, 167, 47, 143, 47, 143], mode: 0, number: 4, output: 145 }, // reactor_hardened
+    Pattern { grid: [144, 48, 144, 48, 167, 48, 144, 48, 144], mode: 0, number: 4, output: 146 }, // reactor_niotic
+    Pattern { grid: [148, 49, 148, 49, 167, 49, 148, 49, 148], mode: 0, number: 4, output: 147 }, // reactor_nitro
+    Pattern { grid: [146, 50, 146, 50, 167, 50, 146, 50, 146], mode: 0, number: 4, output: 148 }, // reactor_spirited
+    Pattern { grid: [167, 45, 167, 45, 59, 45, 167, 45, 167], mode: 0, number: 4, output: 149 }, // reactor_starter
+    Pattern { grid: [156, 156, 156, 43, 59, 43, 18, 18, 18], mode: 0, number: 1, output: 150 }, // solar_panel_basic
+    Pattern { grid: [152, 152, 152, 46, 59, 46, 52, 52, 52], mode: 0, number: 1, output: 151 }, // solar_panel_blazing
+    Pattern { grid: [150, 150, 150, 47, 59, 47, 158, 158, 158], mode: 0, number: 1, output: 152 }, // solar_panel_hardened
+    Pattern { grid: [151, 151, 151, 48, 59, 48, 53, 53, 53], mode: 0, number: 1, output: 153 }, // solar_panel_niotic
+    Pattern { grid: [155, 155, 155, 49, 59, 49, 54, 54, 54], mode: 0, number: 1, output: 154 }, // solar_panel_nitro
+    Pattern { grid: [153, 153, 153, 50, 59, 50, 55, 55, 55], mode: 0, number: 1, output: 155 }, // solar_panel_spirited
+    Pattern { grid: [134, 134, 134, 45, 59, 45, 60, 60, 60], mode: 0, number: 1, output: 156 }, // solar_panel_starter
+    Pattern { grid: [55, 55, 55, 55, 55, 55, 55, 55, 55], mode: 1, number: 1, output: 157 }, // spirited_crystal_block
+    Pattern { grid: [79, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 158 }, // steel_energized_split
+    Pattern { grid: [60, 18, 60, 43, 59, 43, 166, 165, 166], mode: 0, number: 1, output: 159 }, // thermo_generator_basic
+    Pattern { grid: [60, 52, 60, 46, 59, 46, 166, 161, 166], mode: 0, number: 1, output: 160 }, // thermo_generator_blazing
+    Pattern { grid: [60, 158, 60, 47, 59, 47, 166, 159, 166], mode: 0, number: 1, output: 161 }, // thermo_generator_hardened
+    Pattern { grid: [60, 53, 60, 48, 59, 48, 166, 160, 166], mode: 0, number: 1, output: 162 }, // thermo_generator_niotic
+    Pattern { grid: [60, 54, 60, 49, 59, 49, 166, 164, 166], mode: 0, number: 1, output: 163 }, // thermo_generator_nitro
+    Pattern { grid: [60, 55, 60, 50, 59, 50, 166, 162, 166], mode: 0, number: 1, output: 164 }, // thermo_generator_spirited
+    Pattern { grid: [60, 60, 60, 45, 59, 45, 166, 166, 166], mode: 0, number: 1, output: 165 }, // thermo_generator_starter
+    Pattern { grid: [1, 26, 1, 26, 45, 26, 1, 26, 1], mode: 0, number: 1, output: 166 }, // thermoelectric_plate
+    Pattern { grid: [172, 0, 0, 0, 0, 0, 0, 0, 0], mode: 3, number: 1, output: 167 }, // uraninite_blasting
+    Pattern { grid: [172, 0, 0, 0, 0, 0, 0, 0, 0], mode: 2, number: 1, output: 167 }, // uraninite_smelting
+    Pattern { grid: [168, 0, 0, 0, 0, 0, 0, 0, 0], mode: 1, number: 9, output: 167 }, // uraninite_split
+    Pattern { grid: [167, 167, 167, 167, 167, 167, 167, 167, 167], mode: 1, number: 1, output: 168 }, // uraninite_block
+    Pattern { grid: [0, 18, 60, 0, 60, 18, 60, 0, 0], mode: 0, number: 1, output: 173 }, // wrench
 ]
 
 pub fn pattern_range(id: u64) -> (u64, u8) {

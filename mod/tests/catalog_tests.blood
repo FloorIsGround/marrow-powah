@@ -5,9 +5,9 @@ test "each machine has an item and an engine hash, each battery advertises its r
     register_content(mut pack)
     let bytes = content.ContentPackBuilder.finish(move pack)
     let assert .Ok(v) = content.ContentPackView.open(bytes.view_of())
-    assert v.count(content.TBL_BLOCK) == 105 && v.count(content.TBL_ITEM) == 143 && v.count(content.TBL_ENTITY) == 1
+    assert v.count(content.TBL_BLOCK) == 106 && v.count(content.TBL_ITEM) == 144 && v.count(content.TBL_ENTITY) == 1
     for kind in 1u8..LAST_KIND + 1 {
-        for t in 0u8..TIER_COUNT {
+        for t in 0u8..TIER_COUNT + 1 {
             let s = spec(kind, t)
             if !s.valid() { continue }
             let hash = content.id_hash(NS, s.path())
@@ -15,7 +15,7 @@ test "each machine has an item and an engine hash, each battery advertises its r
             let assert .Some(d) = content.find_block(bytes.view_of(), hash)
             assert d.tool_kind_mask == content.TOOL_PICKAXE
             let assert .Some(i) = content.find_item(bytes.view_of(), hash)
-            assert i.category == content.ITEM_BLOCK_ITEM && i.tab_id == 0
+            assert i.category == content.ITEM_BLOCK_ITEM && i.tab_id == 0 && i.energy_cap == s.item_capacity()
         }
     }
     assert identify(prim.id_hash_full("minecraft:furnace")) is .None

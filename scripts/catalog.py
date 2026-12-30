@@ -24,6 +24,7 @@ COMPONENTS = [
 ]
 MACHINE_IDS = {f"{m}_{t}": (k, i) for k, m in enumerate(MACHINES, 1) for i, t in enumerate(TIERS)}
 MACHINE_IDS["energizing_orb"] = (10, 0)
+MACHINE_IDS["energy_cell_creative"] = (5, 7)
 EXTRA = {11: "ender_cell", 12: "ender_gate", 13: "reactor", 14: "player_transmitter"}
 MACHINE_IDS.update({f"{name}_{t}": (k, i) for k, name in EXTRA.items() for i, t in enumerate(TIERS)})
 BATTERIES = [f"battery_{t}" for t in TIERS]

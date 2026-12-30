@@ -270,7 +270,7 @@ def build():
         solid(name)
         LANG["block.powah." + name] = name.replace("_", " ").title()
     for name, (kind, level) in MACHINE_IDS.items():
-        tier = TIERS[level]
+        tier = "creative" if name == "energy_cell_creative" else TIERS[level]
         family = MACHINES[kind - 1] if kind <= len(MACHINES) else EXTRA.get(kind, name)
         title = family.replace("_", " ").title()
         LANG["block.powah." + name] = title if family == name else f"{title} ({tier.title()})"

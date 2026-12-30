@@ -105,7 +105,7 @@ pub fn Grid.add_channel(mut g: Grid, key: Frequency, b: Balance) -> bool {
 pub fn Grid.offer_cell(g: Grid, key: Frequency, a: Stack) -> Option<Balance> {
     if !key.valid() || !a.valid() || a.count != 1 { return .None }
     let capacity = if battery_tier(a.id) is .Some(grade) { spec(CELL, grade).capacity() }
-        else if identify(a.id) is .Some(s) { if s.kind == CELL { s.capacity() } else { 0u64 } }
+        else if identify(a.id) is .Some(s) { if s.kind == CELL && !s.endless() { s.capacity() } else { 0u64 } }
         else { 0u64 }
     let .Some(fe) = a.fe() else { return .None }
     if capacity == 0 || fe > capacity { return .None }

@@ -68,6 +68,7 @@ pub fn identify(id: u64) -> Option<Spec> {
         0xD0F3A33502B7C431u64 => .Some(spec(9, 5)), // energy_hopper_spirited
         0x8390FC6B6B6F0D2Fu64 => .Some(spec(9, 6)), // energy_hopper_nitro
         0x6D13DB735B288E5Cu64 => .Some(spec(10, 0)), // energizing_orb
+        0x8993F24588FE6C5Bu64 => .Some(spec(5, 7)), // energy_cell_creative
         0x97C62CF5FA732CDEu64 => .Some(spec(11, 0)), // ender_cell_starter
         0x6E1818BE81277953u64 => .Some(spec(11, 1)), // ender_cell_basic
         0x35C52C02B443CAEDu64 => .Some(spec(11, 2)), // ender_cell_hardened

@@ -56,6 +56,7 @@ pub fn decode_frequency(src: [u8], start: u64) -> Frequency {
 }
 
 pub fn Unit.sane(u: Unit) -> bool {
+    if u.s.endless() && u.charge != CREATIVE_FE { return false }
     if u.s.shared() {
         if u.frequency.channel >= u.s.channels() || (!u.frequency.bound() && u.frequency.channel != 0) { return false }
     } else if u.s.kind == TRANSMITTER {

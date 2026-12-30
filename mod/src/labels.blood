@@ -12,7 +12,7 @@ pub fn machine_name(kind: u8) -> str {
 pub fn tint(tier: u8) -> u32 {
     match tier {
         0 => 0x999999FF, 1 => 0x638790FF, 2 => 0xA38D60FF, 3 => 0xF07C11FF,
-        4 => 0x00E6FFFF, 5 => 0x009C00FF, 6 => 0x7E0004FF, _ => 0xFFFFFFFF,
+        4 => 0x00E6FFFF, 5 => 0x009C00FF, 6 => 0x7E0004FF, CREATIVE => 0xCF60FFFF, _ => 0xFFFFFFFF,
     }
 }
 

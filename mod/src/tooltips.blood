@@ -39,6 +39,7 @@ pub fn on_item_tooltip() needs { marrow.Ui, marrow.WorldRead } {
     if t.item_hash == prim.id_hash_full("powah:aerial_pearl") { info("Use on a zombie or husk", pale); return }
     if t.item_hash == prim.id_hash_full("powah:charged_snowball") { info("Calls lightning on impact", 0xFFAA55FF); return }
     let .Some(s) = identify(t.item_hash) else { return }
+    if s.endless() { info("Infinite power when placed", 0xE891FFFF); return }
     if s.kind == REACTOR {
         info("Hold 36 blocks to assemble", 0xFFCC66FF)
         info("Place at the bottom centre of a clear 3 × 4 × 3 area", pale)

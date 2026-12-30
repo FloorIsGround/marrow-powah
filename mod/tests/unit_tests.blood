@@ -40,7 +40,10 @@ test "charging both cell slots cannot duplicate a single FE and dischargers hono
     d.charge_items()
     assert d.charge == 1000 && d.slots[0].fe() == .Some(0) && d.slots[1].fe() == .Some(53)
     d.charge_items()
-    assert d.charge == 1053 && d.slots[1].fe() == .Some(0)
+    assert d.charge == 1000 && d.slots[1].fe() == .Some(53)
+    d.charge -= 52
+    d.charge_items()
+    assert d.charge == 1000 && d.slots[1].fe() == .Some(1)
 }
 
 test "liquid rates match first bucket conditioning and one water unit per forty active ticks" {

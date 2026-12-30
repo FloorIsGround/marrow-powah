@@ -125,6 +125,7 @@ pub fn Page.pattern(b: Page) -> Option<Pattern> {
 pub fn find_page(id: u64, tier: u8) -> Option<Page> {
     if id == 0 { return .None }
     if identify(id) is .Some(s) {
+        if s.endless() { return .None }
         let t = if s.kind == ORB { tier } else { s.tier }
         return match s.kind {
             FURNATOR | MAGMATOR | THERMO | SOLAR => .Some(page(4, s.kind - FURNATOR, t)),

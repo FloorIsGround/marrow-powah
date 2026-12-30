@@ -200,10 +200,12 @@ priv fn Panel.reservoir(p: Panel, d: Display, th: kit_vanilla.VanillaTheme, tips
     let r = p.box(7, 17, if wide { 162u32 } else { 140u32 }, if short { 16u32 } else { 24u32 })
     kit_vanilla.mc_progress_bar_sdk(th, "powah.energy", ratio(d.charge, cap), ENERGY_RED, false, r)
     if tips && marrow.Ui.hit_test(r) {
-        kit_vanilla.mc_tooltip_sdk("powah.energy.tip", "Energy", [power_text(d.charge, cap), "${exact(d.s.rate())} FE/t per face"])
+        let stored = if d.s.endless() { "Infinite" } else { power_text(d.charge, cap) }
+        kit_vanilla.mc_tooltip_sdk("powah.energy.tip", "Energy", [stored, "${exact(d.s.rate())} FE/t per face"])
     }
     let y = if short { 37u32 } else { 45u32 }
-    p.label("powah.stored", "${compact(d.charge)} / ${compact(cap)} FE", 8, y, TEXT)
+    let value = if d.s.endless() { "Infinite" } else { "${compact(d.charge)} / ${compact(cap)} FE" }
+    p.label("powah.stored", value, 8, y, TEXT)
     if short { return }
     let detail = if !d.active { "Paused" } else { "${compact(d.s.rate())} FE/t per face" }
     p.label("powah.limit", detail, 8, 55, if d.active { TEXT } else { WARNING })

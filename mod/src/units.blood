@@ -53,7 +53,7 @@ pub fn unit(p: Pos, s: Spec, mount: u8) -> Unit {
     for _ in 0u8..s.slots() { stacks.push(empty()) }
     Unit {
         p, s, block: content.id_hash(NS, s.path()), mount, section: 0, tank_view: 0, controller: NO_TICK, reaction: cold(), sides: side_mask(s, mount), frequency: unassigned(), gauge: zero_balance(),
-        signal: 0, active: true, charge: 0, credit: 0, piece: 0, fluid: 0, phase: 0,
+        signal: 0, active: true, charge: if s.endless() { CREATIVE_FE } else { 0u64 }, credit: 0, piece: 0, fluid: 0, phase: 0,
         output: 0, factor: 0, slots: move stacks, returns: empty(), visual: 255, published: 0, bound: [unbound(); 7], sync_slots: true, inputs: [plain_input(0); 7],
         accepted: [0u64; 7], sent: [0u64; 7], stamp: 0, revision: 1, loaded: false,
         registered: false, running: false, retire: false, shell_pending: false, placed: false, last: 0, cue: 0, next_cue: 0,
@@ -100,7 +100,7 @@ pub fn Unit.record(mut u: Unit, incoming: bool, side: u8, now: u64, amount: u64)
         if !u.s.shared() { u.charge += amount }
     } else {
         u.sent[side_index] += amount
-        if !u.s.shared() && u.s.kind != REACTOR { u.charge -= amount }
+        if !u.s.shared() && u.s.kind != REACTOR && !u.s.endless() { u.charge -= amount }
     }
     u.changed()
 }
@@ -204,7 +204,7 @@ pub fn Unit.charge_items(mut u: Unit) {
         let max_fe = if from_item { u.s.capacity() - u.charge } else { u.charge }
         let amount = transfer_item(mut u.slots[i], cap, std.num.min(budget, max_fe), from_item)
         if amount == 0 { continue }
-        if from_item { u.charge += amount; budget -= amount } else { u.charge -= amount }
+        if from_item { u.charge += amount; budget -= amount } else if !u.s.endless() { u.charge -= amount }
         u.changed()
         if budget == 0 { break }
     }

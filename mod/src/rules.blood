@@ -18,6 +18,9 @@ pub const TRANSMITTER: u8 = 14
 pub const LAST_KIND: u8 = TRANSMITTER
 
 pub const TIER_COUNT: u8 = 7
+// Only a cell with its own uncraftable block ID may supply unlimited FE.
+pub const CREATIVE: u8 = 7
+pub const CREATIVE_FE: u64 = 9000000000000000000
 pub const MAX_TANK: u64 = 4000
 pub const NO_TICK: u64 = 0xFFFF_FFFF_FFFF_FFFF
 
@@ -31,21 +34,24 @@ pub fn spec(kind: u8, tier: u8) -> Spec {
     Spec { kind: kind, tier: tier }
 }
 
+pub fn Spec.endless(s: Spec) -> bool { s.kind == CELL && s.tier == CREATIVE }
+
 pub fn Spec.valid(s: Spec) -> bool {
+    if s.endless() { return true }
     s.kind >= FURNATOR && s.kind <= LAST_KIND && s.tier < TIER_COUNT && (s.kind != ORB || s.tier == 0)
 }
 
 pub fn tier_id(tier: u8) -> str {
     match tier {
         0 => "starter", 1 => "basic", 2 => "hardened", 3 => "blazing",
-        4 => "niotic", 5 => "spirited", 6 => "nitro", _ => "",
+        4 => "niotic", 5 => "spirited", 6 => "nitro", CREATIVE => "creative", _ => "",
     }
 }
 
 pub fn tier_name(tier: u8) -> str {
     match tier {
         0 => "Starter", 1 => "Basic", 2 => "Hardened", 3 => "Blazing",
-        4 => "Niotic", 5 => "Spirited", 6 => "Nitro", _ => "",
+        4 => "Niotic", 5 => "Spirited", 6 => "Nitro", CREATIVE => "Creative", _ => "",
     }
 }
 
@@ -78,14 +84,23 @@ pub fn Spec.generator(s: Spec) -> bool {
 
 pub fn Spec.capacity(s: Spec) -> u64 {
     let scale = multiplier(s.tier)
+    if s.endless() { return CREATIVE_FE }
+    if s.kind == DISCHARGER { return 1000 * scale }
     if s.kind == REACTOR { return 250000 * scale }
     if s.generator() { return 20000 * scale }
     if s.kind == ROD { return 10000 * scale }
-    if s.kind == CELL || s.kind == HOPPER || s.kind == DISCHARGER || s.kind == TRANSMITTER { return 1000000 * scale }
+    if s.kind == CELL || s.kind == HOPPER || s.kind == TRANSMITTER { return 1000000 * scale }
     0
 }
 
+// Generic Marrow chargers treat a positive item energy cap as permission
+// to insert FE. Output-only machines still expose a finite discharge.
+pub fn Spec.item_capacity(s: Spec) -> u64 {
+    if s.can_receive() && !s.shared() { s.capacity() } else { 0 }
+}
+
 pub fn Spec.rate(s: Spec) -> u64 {
+    if s.endless() { return 2147483647 }
     let scale = multiplier(s.tier)
     if s.generator() { return 80 * scale }
     match s.kind {
@@ -106,7 +121,7 @@ pub fn Spec.output(s: Spec) -> u64 {
 }
 
 pub fn Spec.can_receive(s: Spec) -> bool {
-    s.kind == CELL || s.kind == HOPPER || s.kind == ROD || s.kind == TRANSMITTER || s.shared()
+    (s.kind == CELL && !s.endless()) || s.kind == HOPPER || s.kind == ROD || s.kind == TRANSMITTER || s.shared()
 }
 
 pub fn Spec.can_send(s: Spec) -> bool {

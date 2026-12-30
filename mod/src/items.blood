@@ -108,7 +108,10 @@ pub fn known_devices() -> Map<u64, u64> {
     for t in 0u8..TIER_COUNT {
         let cell = spec(CELL, t)
         let _ = devices.insert(battery(t), cell.capacity())
-        let _ = devices.insert(prim.id_hash(NS, cell.path()), cell.capacity())
+        for k in [CELL, ROD, HOPPER, TRANSMITTER] {
+            let s = spec(k, t)
+            let _ = devices.insert(prim.id_hash(NS, s.path()), s.item_capacity())
+        }
     }
     devices
 }
@@ -149,6 +152,10 @@ pub fn transfer_item(mut a: Stack, capacity: u64, request: u64, extract: bool) -
     let .Some(now) = a.fe() else { return 0 }
     if now > capacity { return 0 }
     let amount = std.num.min(request, if extract { now } else { capacity - now })
+    if identify(a.id) is .Some(s) {
+        if s.endless() || s.kind == REACTOR || s.capacity() != capacity || (!extract && s.item_capacity() == 0) { return 0 }
+        amount = std.num.min(amount, s.rate())
+    }
     if amount == 0 { return 0 }
     if a.set_energy(if extract { now - amount } else { now + amount }, capacity) { amount } else { 0 }
 }
@@ -188,6 +195,10 @@ pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, t
         return .Some(Input { maximum: bound, fuel: price, rest: f.remainder_hash, cap: 0 })
     }
     let capacity = limit(devices, a)
+    if s.drains(slot) && identify(a.id) is .Some(source) {
+        if source.kind == REACTOR || source.endless() { return .None }
+        capacity = source.capacity()
+    }
     let .Some(amount) = a.fe() else { return .None }
     if capacity == 0 || amount > capacity { return .None }
     .Some(Input { maximum: 1, fuel: 0, rest: 0, cap: capacity })

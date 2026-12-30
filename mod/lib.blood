@@ -20,7 +20,7 @@ priv fn add_item(mut pack: content.ContentPackBuilder, path: str, block: bool, s
 
 priv fn base_block() -> content.BlockDef {
     content.BlockDef {
-        id_hash: 0, name_off: 0, name_len: 0, hardness: 3.0, blast_res: 6.0,
+        id_hash: 0, name_off: 0, name_len: 0, hardness: 2.0, blast_res: 6.0,
         light_level: 0, min_tool_tier: content.TOOL_TIER_WOOD,
         tool_kind_mask: content.TOOL_PICKAXE, render_layer: content.RENDER_SOLID,
         flags: content.BLK_TICKLESS | content.BLK_OPAQUE | content.BLK_REQUIRES_TOOL,
@@ -30,14 +30,16 @@ priv fn base_block() -> content.BlockDef {
 
 priv fn mineral(mut pack: content.ContentPackBuilder, path: str, ore: bool) {
     let def = base_block()
-    if ore { def.min_tool_tier = content.TOOL_TIER_IRON }
-    if path == "dry_ice" {
-        def.hardness = 0.5
-        def.flags = content.BLK_TICKLESS | content.BLK_OPAQUE
-        def.map_color = 0xFF97CBF5
+    let sound: content.BlockSound = .Metal
+    if ore {
+        def.min_tool_tier = content.TOOL_TIER_IRON
+        sound = .Stone
+        def.hardness = match path {
+            "uraninite_ore_poor" => 3.0, "uraninite_ore" => 3.2, "uraninite_ore_dense" => 4.0,
+            _ => { sound = .Deepslate; 4.5 },
+        }
     }
-    if path == "blazing_crystal_block" { def.light_level = 12 }
-    let sound: content.BlockSound = if ore { .Stone } else if path == "dry_ice" { .Glass } else { .Metal }
+    if path == "dry_ice" { def.map_color = 0xFF97CBF5; sound = .Stone }
     pack.add_block_with_sound(NS, path, def, sound)
     add_item(mut pack, path, true, 64, 0)
 }
@@ -117,7 +119,7 @@ priv fn machine_block(mut pack: content.ContentPackBuilder, s: Spec) {
     extra.push_reaction = content.PUSH_IMMOVEABLE
     let _ = pack.set_block_extras(NS, path, extra)
     let max_stack = if s.kind is ORB | CABLE | GATE | REACTOR { 64u16 } else { 1u16 }
-    add_item(mut pack, path, true, max_stack, if s.kind == CELL { s.capacity() } else { 0u64 })
+    add_item(mut pack, path, true, max_stack, s.item_capacity())
     shapes(mut pack, s, path)
 }
 
@@ -137,6 +139,7 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         kind: content.PROP_INT, bit_width: 6, value_count: 55, min_val: 0, default_val: 0,
     })
     static_content(mut pack)
+    machine_block(mut pack, spec(CELL, CREATIVE))
     pack.add_entity(NS, "charged_snowball", content.EntityDef {
         id_hash: 0, name_off: 0, name_len: 0, width: 0.25, height: 0.25, eye_height: 0.125,
         max_hp: 1.0, move_speed: 0.0, attack_dmg: 0.0, armor: 0.0, tracking_range: 32, update_interval: 2,

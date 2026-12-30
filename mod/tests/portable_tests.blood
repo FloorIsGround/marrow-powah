@@ -1,0 +1,71 @@
+namespace powah
+
+test "the creative cell is a separate block and never enters portable storage or private balances" {
+    let s = spec(CELL, CREATIVE)
+    assert s.valid() && s.endless() && s.can_send() && !s.can_receive()
+    for k in FURNATOR..LAST_KIND + 1 { assert spec(k, CREATIVE).valid() == (k == CELL) }
+    let u = sample(s)
+    assert u.sane() && u.charge == CREATIVE_FE && s.capacity() == CREATIVE_FE
+    assert u.allowance(true, 0, 1) == 0 && u.allowance(false, 0, 1) == 2147483647
+    for face in 0u8..6u8 {
+        u.record(false, face, 1, 2147483647)
+        assert u.allowance(false, face, 1) == 0 && u.allowance(false, face, 2) == 2147483647
+    }
+    assert u.charge == CREATIVE_FE && u.sane()
+    let source = u.block
+    let assert .Some(stack) = machine_item(u)
+    assert stack.data.is_empty() && stack.id == source
+    let key = Frequency { hi: 712, lo: 91, channel: 0 }
+    let g = grid()
+    assert g.offer_cell(key, stack) is .None && device_request(source, 10) == 0
+    assert limit(known_devices(), stack) == 0 && transfer_item(mut stack, CREATIVE_FE, 999, false) == 0
+    assert find_page(source, 0) is .None
+    for i in 0u64..2u64 {
+        u.put(i, item(battery(6), 1), Input { maximum: 1, fuel: 0, rest: 0, cap: 2000000000 })
+    }
+    u.charge_items()
+    assert u.slots[0].fe() == .Some(2000000000) && u.slots[1].fe() == .Some(2000000000)
+    let i = g.attach(move u)
+    let j = add_test(mut g, CELL, 0, -10, 68, 32, 0)
+    g.topology()
+    g.now = 20
+    g.distribute()
+    assert g.members[i].charge == CREATIVE_FE && g.members[j].charge == 1000
+    g.members[i].active = false
+    g.now += 1
+    g.distribute()
+    assert g.members[j].charge == 1000
+    let raw = snapshot(g)
+    let assert .Some(reloaded) = restore(raw.view_of())
+    assert reloaded.members[i].s.endless() && reloaded.members[i].charge == CREATIVE_FE
+    g.members[i].charge -= 1
+    assert !g.members[i].sane()
+}
+
+test "every finite portable power component is single use across a discharge and placement" {
+    let devices = known_devices()
+    for tier in 0u8..TIER_COUNT {
+        for kind in [FURNATOR, MAGMATOR, THERMO, SOLAR, CELL, ROD, DISCHARGER, HOPPER, TRANSMITTER] {
+            let s = spec(kind, tier)
+            let source = sample(s)
+            source.charge = s.capacity()
+            if kind == MAGMATOR { source.fluid = 999; source.phase = 1; source.credit = 1200; source.piece = 10000 }
+            if kind == FURNATOR { source.credit = 800; source.piece = 48000 }
+            if kind == THERMO { source.phase = 16; source.fluid = 236 }
+            assert source.sane()
+            let assert .Some(portable) = machine_item(source)
+            assert portable.fe() == .Some(s.capacity()) && limit(devices, portable) == s.item_capacity()
+            assert transfer_item(mut portable, s.capacity(), NO_TICK, true) == s.rate()
+            let paid = s.rate()
+            let returned = transfer_item(mut portable, s.capacity(), 3, false)
+            assert returned == (if s.item_capacity() == 0 { 0u64 } else { 3u64 })
+            let target = sample(s)
+            let applied = unpack_machine(mut target, portable)
+            assert applied || kind == DISCHARGER
+            assert target.charge + paid == source.charge + returned
+            assert target.phase == source.phase && target.credit == source.credit && target.fluid == source.fluid
+            assert target.sane()
+            if kind == DISCHARGER { assert target.charge == 0 && s.capacity() == 1000 * multiplier(tier) }
+        }
+    }
+}

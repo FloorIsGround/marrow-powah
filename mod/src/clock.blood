@@ -19,13 +19,15 @@ pub struct Timeline {
     pub probed: bool
     pub noted: bool
     pub islands: bool
+    pub factories: bool
+    pub live_tap: bool
     pub island_noted: bool
     pub last: Reading
     pub due: u64
 }
 
 pub fn timeline() -> Timeline {
-    Timeline { enabled: true, probed: false, noted: false, islands: false, island_noted: false, due: 0,
+    Timeline { enabled: true, probed: false, noted: false, islands: false, factories: false, live_tap: false, island_noted: false, due: 0,
         last: Reading { instance: 0, epoch: 0, total: 0, session: 0, sequence: 0 } }
 }
 
@@ -75,7 +77,7 @@ pub fn pulse_service() -> Option<u64> needs { marrow.Core } {
     .None
 }
 
-priv fn provider(ts: marrow.ServerTickState) -> Option<(Reading, bool)> needs { marrow.Core } {
+priv fn provider(ts: marrow.ServerTickState) -> Option<(Reading, u16)> needs { marrow.Core } {
     let .Some(service) = pulse_service() else { return .None }
     let request = [1u8, 0u8, 0u8, 0u8]
     let status = [0u8; 24]
@@ -83,16 +85,18 @@ priv fn provider(ts: marrow.ServerTickState) -> Option<(Reading, bool)> needs { 
     if marrow.Core.service_call(service, 1, request, mut status) != 24
         || marrow.Core.service_call(service, 6, request, mut clock) != 32 { return .None }
     let .Some(point) = read_clock(status, clock, ts) else { return .None }
-    .Some((point, (wire.get_u16_le(status, 10) & 0x0020) != 0))
+    .Some((point, wire.get_u16_le(status, 10)))
 }
 
 pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.WorldRead } {
     if !g.timeline.enabled { return false }
     let first = !g.timeline.probed
     if marrow.WorldRead.server_tick_state() is .Some(ts) {
-        if provider(ts) is .Some((point, has_islands)) {
+        if provider(ts) is .Some((point, feats)) {
             if g.timeline.observe(.Some(point), g.now, ts.runs_normally) {
-                g.timeline.islands = has_islands
+                g.timeline.islands = (feats & 0x0020) != 0
+                g.timeline.factories = (feats & FEAT_TYPED_FACTORY_ISLANDS) != 0
+                g.timeline.live_tap = (feats & FEAT_LIVE_BOUNDARY_TAP) != 0
                 if first { marrow.Core.log(.Info, "Powah unloaded=world-clock") }
                 return true
             }
@@ -102,10 +106,13 @@ pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.World
     }
     g.timeline.enabled = false
     g.timeline.islands = false
+    g.timeline.factories = false
+    g.timeline.live_tap = false
     if first { marrow.Core.log(.Info, "Powah unloaded=paused") }
     else { marrow.Core.log(.Warn, "Powah clock continuity lost, unloaded fuel paused") }
     g.sleepers = Map.new<Pos, u64>()
     g.discard_all_islands()
+    g.discard_all_factories()
     false
 }
 

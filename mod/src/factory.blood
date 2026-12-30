@@ -1,0 +1,1175 @@
+namespace powah
+
+// Pulse v0.3.0 typed FactorySubgraph (`op13..op15`) + half-loaded live boundary
+// & wireless Ender Channel streaming (`op16`, `PORT_FACE_CHANNEL = 255`).
+//
+// Extends Powah offscreen settlement beyond closed same-chunk islands to:
+//   - Multi-machine Furnator / Cable / Energy Cell clusters per chunk
+//   - Cross-chunk and cross-mod `DOMAIN_ENERGY` stitching (e.g. Powah <-> Charging Gadgets)
+//   - Cross-dimensional wireless Ender Cell / Ender Gate channels (`PORT_FACE_CHANNEL = 255`)
+//   - 1 Hz half-loaded live <-> unloaded streaming (`OP_FACTORY_LIVE_TAP`, `op16`)
+//   - Zero-duplication `CLAIM_ONLY | DETACH` break guards before block retirement
+//
+// When running against older Pulse `0.1.1` (without `FEAT_TYPED_FACTORY_ISLANDS`),
+// Powah seamlessly falls back to `island.blood` (`op7..op9`) + `clock.blood` (`op6`).
+
+priv const PROTO_VERSION: u16 = 1u16
+priv const OP_FACTORY_SUBGRAPH_UPSERT: u16 = 13u16
+priv const OP_FACTORY_SUBGRAPH_SETTLE: u16 = 14u16
+priv const OP_FACTORY_SUBGRAPH_REMOVE: u16 = 15u16
+priv const OP_FACTORY_LIVE_TAP: u16 = 16u16
+
+priv const STATUS_OK: u16 = 0u16
+pub const FEAT_TYPED_FACTORY_ISLANDS: u16 = 1u16 << 7u16
+pub const FEAT_LIVE_BOUNDARY_TAP: u16 = 1u16 << 8u16
+
+priv const SETTLE_FLAG_RESPECT_FREEZE: u16 = 1u16 << 0u16
+priv const SETTLE_FLAG_DETACH: u16 = 1u16 << 1u16
+priv const SETTLE_FLAG_CLAIM_ONLY: u16 = 1u16 << 2u16
+priv const RESP_FLAG_COMPLETED: u8 = 1u8 << 0u8
+
+priv const F_DOMAIN_ENERGY: u8 = 2u8
+priv const F_DOMAIN_INTERNAL: u8 = 255u8
+priv const F_RES_ENERGY: u64 = 1u64
+priv const F_RES_FUEL: u64 = 1u64
+priv const F_SLOT_FUEL: u8 = 3u8
+priv const F_SLOT_ENERGY: u8 = 4u8
+priv const F_NODE_ENABLED: u8 = 1u8 << 0u8
+priv const F_RULE_ENABLED: u8 = 1u8 << 0u8
+priv const F_EDGE_ENABLED: u8 = 1u8 << 0u8
+priv const F_FILTER_NONE: u8 = 0u8
+priv const F_PORT_SEND: u8 = 1u8 << 0u8
+priv const F_PORT_RECEIVE: u8 = 1u8 << 1u8
+priv const F_PORT_BOTH: u8 = F_PORT_SEND | F_PORT_RECEIVE
+priv const F_PORT_FACE_CHANNEL: u8 = 255u8
+
+priv const TAP_MODE_EXTRACT: u8 = 0u8
+priv const TAP_MODE_INSERT: u8 = 1u8
+priv const LIVE_TAP_PEER_FOUND: u8 = 1u8 << 0u8
+
+pub const POWAH_ENDER_CHANNEL_NS: u64 = 0x504F_5741_4845_4E44u64
+priv const MAX_FACTORY_TICKS: u64 = 172_800u64
+priv const MAX_FACTORY_EVENTS: u32 = 65_536u32
+priv const MAX_FACTORY_IO: u64 = 262_144u64
+
+@derive(Copy, Eq)
+pub struct FactoryMemberSnap {
+    pub node_id: u64
+    pub pos: Pos
+    pub is_furnator: bool
+    pub init_credit: u64
+    pub init_piece: u64
+    pub init_count: u64
+    pub fuel_price: u64
+    pub init_fuel_fe: u64
+    pub init_charge: u64
+}
+
+@derive(Copy, Eq)
+pub struct ChannelSenderInfo {
+    pub freq: Frequency
+    pub max_rate: u64
+}
+
+pub struct ParkedFactory {
+    pub id: u64
+    pub topology_rev: u64
+    pub column: Column
+    pub nodes: Vec<FactoryMemberSnap>
+    pub wires: Vec<Pos>
+    pub channel_senders: Vec<ChannelSenderInfo>
+    pub edge_count: u64
+    pub anchor_local: u64
+    pub anchor_world_tick: u64
+    pub anchor_epoch: u64
+    pub anchor_instance: u32
+    pub before_total_fe: u64
+}
+
+@derive(Copy, Eq)
+priv struct FEdgeSpec {
+    priv from_id: u64
+    priv to_id: u64
+    priv max_rate: u64
+    priv src_mask: u64
+    priv dst_mask: u64
+}
+
+@derive(Copy, Eq)
+priv struct FPortSpec {
+    priv node_id: u64
+    priv dim: i32
+    priv x: i32
+    priv y: i32
+    priv z: i32
+    priv max_rate: u64
+    priv slot_mask: u64
+    priv face: u8
+    priv dir_mask: u8
+}
+
+@derive(Copy, Eq)
+priv struct FNodeBuild {
+    priv member_idx: u64
+    priv node_id: u64
+    priv is_furnator: bool
+    priv init_credit: u64
+    priv init_piece: u64
+    priv init_count: u64
+    priv fuel_price: u64
+    priv init_fuel_fe: u64
+    priv init_charge: u64
+    priv cap: u64
+    priv rate_out: u64
+}
+
+/// Deterministic 64-bit logical channel ID for a Powah player-owned Ender frequency.
+pub fn ender_channel_id(f: Frequency) -> u64 {
+    let raw: [u8; 17] = [0u8; 17]
+    wire.put_u64_le(mut raw, 0u64, f.hi)
+    wire.put_u64_le(mut raw, 8u64, f.lo)
+    raw[16u64] = f.channel
+    std.hash.xxh64(raw, POWAH_ENDER_CHANNEL_NS)
+}
+
+priv fn checked_add_f(a: u64, b: u64) -> Option<u64> {
+    if a > NO_TICK - b { return .None }
+    .Some(a + b)
+}
+
+priv fn checked_mul_f(a: u64, b: u64) -> Option<u64> {
+    if a == 0 || b == 0 { return .Some(0) }
+    if a > NO_TICK / b { return .None }
+    .Some(a * b)
+}
+
+priv fn call_factory_remove(id: u64) needs { marrow.Core } {
+    let .Some(svc) = pulse_service() else { return }
+    let req: [u8; 16] = [0u8; 16]
+    wire.put_u16_le(mut req, 0u64, PROTO_VERSION)
+    wire.put_u16_le(mut req, 2u64, 0u16)
+    wire.put_u64_le(mut req, 4u64, id)
+    let resp: [u8; 8] = [0u8; 8]
+    let _ = marrow.Core.service_call(svc, OP_FACTORY_SUBGRAPH_REMOVE, req, mut resp)
+}
+
+priv fn encode_powah_factory_upsert(
+    id: u64,
+    rev: u64,
+    nodes: [FNodeBuild],
+    edges: [FEdgeSpec],
+    ports: [FPortSpec],
+) -> Option<Vec<u8>> {
+    if nodes.is_empty() || nodes.len() > 0xFFFFu64 || edges.len() > 0xFFFFu64 || ports.len() > 0xFFFFu64 {
+        return .None
+    }
+    let total: u64 = 28u64
+    for i in 0u64..nodes.len() {
+        let nb = nodes[i]
+        if nb.is_furnator {
+            // Node(20) + 2 Slots(96) + optional 1 Rule(16 + 2*24 = 64)
+            let rule_bytes: u64 = if nb.init_fuel_fe > 0u64 { 64u64 } else { 0u64 }
+            total += 20u64 + 96u64 + rule_bytes
+        } else {
+            // Node(20) + 1 Slot(48)
+            total += 20u64 + 48u64
+        }
+    }
+    total += edges.len() * 56u64 + ports.len() * 60u64
+    if total > MAX_FACTORY_IO { return .None }
+
+    let out = Vec.filled<u8>(total, 0u8)
+    let s = out.view_of_mut()
+    wire.put_u16_le(mut s, 0u64, PROTO_VERSION)
+    wire.put_u16_le(mut s, 2u64, 1u16) // ISLAND_FLAG_OFFSCREEN_ELIGIBLE
+    wire.put_u64_le(mut s, 4u64, id)
+    wire.put_u64_le(mut s, 12u64, rev)
+    wire.put_u16_le(mut s, 20u64, nodes.len().to_u16())
+    wire.put_u16_le(mut s, 22u64, edges.len().to_u16())
+    wire.put_u16_le(mut s, 24u64, ports.len().to_u16())
+
+    let pos: u64 = 28u64
+    for i in 0u64..nodes.len() {
+        let nb = nodes[i]
+        let sc: u16 = if nb.is_furnator { 2u16 } else { 1u16 }
+        let rc: u16 = if nb.is_furnator && nb.init_fuel_fe > 0u64 { 1u16 } else { 0u16 }
+        wire.put_u64_le(mut s, pos, nb.node_id)
+        s[pos + 12u64] = F_NODE_ENABLED
+        wire.put_u16_le(mut s, pos + 14u64, sc)
+        wire.put_u16_le(mut s, pos + 16u64, rc)
+        pos += 20u64
+
+        if nb.is_furnator {
+            // Slot 0: internal fuel FE bank
+            wire.put_u16_le(mut s, pos, 0u16)
+            s[pos + 2u64] = F_SLOT_FUEL
+            s[pos + 3u64] = F_DOMAIN_INTERNAL
+            wire.put_u64_le(mut s, pos + 8u64, F_RES_FUEL)
+            wire.put_u64_le(mut s, pos + 16u64, nb.init_fuel_fe)
+            wire.put_u64_le(mut s, pos + 24u64, nb.init_fuel_fe)
+            wire.put_u64_le(mut s, pos + 32u64, F_RES_FUEL)
+            pos += 48u64
+
+            // Slot 1: energy output buffer
+            wire.put_u16_le(mut s, pos, 1u16)
+            s[pos + 2u64] = F_SLOT_ENERGY
+            s[pos + 3u64] = F_DOMAIN_ENERGY
+            wire.put_u64_le(mut s, pos + 8u64, F_RES_ENERGY)
+            wire.put_u64_le(mut s, pos + 16u64, nb.init_charge)
+            wire.put_u64_le(mut s, pos + 24u64, nb.cap)
+            wire.put_u64_le(mut s, pos + 32u64, F_RES_ENERGY)
+            pos += 48u64
+
+            if rc == 1u16 {
+                // Rule 0: 1-tick burn rate_out internal fuel -> rate_out FE
+                wire.put_u32_le(mut s, pos, 1u32) // cycle_ticks
+                wire.put_u32_le(mut s, pos + 4u64, 0u32) // progress_ticks
+                s[pos + 8u64] = F_RULE_ENABLED
+                s[pos + 11u64] = 1u8 // 1 tick_input
+                s[pos + 12u64] = 1u8 // 1 tick_output
+                pos += 16u64
+                // tick_input: slot 0
+                wire.put_u16_le(mut s, pos, 0u16)
+                wire.put_u64_le(mut s, pos + 8u64, F_RES_FUEL)
+                wire.put_u64_le(mut s, pos + 16u64, nb.rate_out)
+                pos += 24u64
+                // tick_output: slot 1
+                wire.put_u16_le(mut s, pos, 1u16)
+                wire.put_u64_le(mut s, pos + 8u64, F_RES_ENERGY)
+                wire.put_u64_le(mut s, pos + 16u64, nb.rate_out)
+                pos += 24u64
+            }
+        } else {
+            // Energy Cell: Slot 0 energy buffer
+            wire.put_u16_le(mut s, pos, 0u16)
+            s[pos + 2u64] = F_SLOT_ENERGY
+            s[pos + 3u64] = F_DOMAIN_ENERGY
+            wire.put_u64_le(mut s, pos + 8u64, F_RES_ENERGY)
+            wire.put_u64_le(mut s, pos + 16u64, nb.init_charge)
+            wire.put_u64_le(mut s, pos + 24u64, nb.cap)
+            wire.put_u64_le(mut s, pos + 32u64, F_RES_ENERGY)
+            pos += 48u64
+        }
+    }
+
+    for ei in 0u64..edges.len() {
+        let e = edges[ei]
+        wire.put_u64_le(mut s, pos, e.from_id)
+        wire.put_u64_le(mut s, pos + 8u64, e.to_id)
+        wire.put_u64_le(mut s, pos + 16u64, e.max_rate)
+        wire.put_u64_le(mut s, pos + 24u64, e.src_mask)
+        wire.put_u64_le(mut s, pos + 32u64, e.dst_mask)
+        wire.put_u32_le(mut s, pos + 40u64, 1u32)
+        s[pos + 52u64] = F_DOMAIN_ENERGY
+        s[pos + 53u64] = F_FILTER_NONE
+        s[pos + 54u64] = F_EDGE_ENABLED
+        pos += 56u64
+    }
+
+    for pi in 0u64..ports.len() {
+        let p = ports[pi]
+        wire.put_u64_le(mut s, pos, p.node_id)
+        wire.put_i32_le(mut s, pos + 8u64, p.dim)
+        wire.put_i32_le(mut s, pos + 12u64, p.x)
+        wire.put_i32_le(mut s, pos + 16u64, p.y)
+        wire.put_i32_le(mut s, pos + 20u64, p.z)
+        wire.put_u64_le(mut s, pos + 24u64, p.max_rate)
+        wire.put_u64_le(mut s, pos + 32u64, p.slot_mask)
+        wire.put_u32_le(mut s, pos + 40u64, 1u32)
+        s[pos + 52u64] = p.face
+        s[pos + 53u64] = p.dir_mask
+        s[pos + 54u64] = F_DOMAIN_ENERGY
+        s[pos + 55u64] = F_FILTER_NONE
+        pos += 60u64
+    }
+    .Some(move out)
+}
+
+@derive(Copy, Eq)
+priv struct SettledNodeVals {
+    priv node_id: u64
+    priv after_fuel: u64
+    priv after_charge: u64
+}
+
+priv struct DecodedFactorySettle {
+    priv settled_world_tick: u64
+    priv simulated_ticks: u64
+    priv settlement_seq: u64
+    priv net_fe_delta: i64
+    priv nodes: Vec<SettledNodeVals>
+}
+
+priv fn decode_powah_factory_settle(
+    src: [u8],
+    pf: ParkedFactory,
+    claim_only: bool,
+) -> Option<DecodedFactorySettle> {
+    if src.len() < 48u64 || wire.get_u16_le(src, 0u64) != PROTO_VERSION { return .None }
+    if wire.get_u16_le(src, 2u64) != STATUS_OK { return .None }
+    let node_count = wire.get_u16_le(src, 4u64).to_u64()
+    let delta_count = wire.get_u16_le(src, 6u64).to_u64()
+    let phase_count = wire.get_u16_le(src, 8u64).to_u64()
+    let sflags = src[10u64]
+    if !claim_only && (sflags & RESP_FLAG_COMPLETED) == 0u8 { return .None }
+    if node_count != pf.nodes.len() || phase_count != pf.edge_count { return .None }
+
+    let settled_world_tick = wire.get_u64_le(src, 12u64)
+    let simulated_ticks = wire.get_u64_le(src, 20u64)
+    let settlement_seq = wire.get_u64_le(src, 28u64)
+
+    let pos: u64 = 48u64
+    if delta_count > (src.len() - pos) / 24u64 { return .None }
+    let net_fe_delta: i64 = 0i64
+    for di in 0u64..delta_count {
+        let doff = pos + di * 24u64
+        if src[doff] == F_DOMAIN_ENERGY && wire.get_u64_le(src, doff + 8u64) == F_RES_ENERGY
+            && wire.get_u32_le(src, doff + 4u64) == 0u32 {
+            net_fe_delta = wire.get_u64_le(src, doff + 16u64).to_i64()
+        }
+    }
+    pos += delta_count * 24u64
+    if phase_count > (src.len() - pos) / 4u64 { return .None }
+    pos += phase_count * 4u64
+
+    let out_nodes = Vec.with_capacity<SettledNodeVals>(node_count)
+    for _ in 0u64..node_count {
+        if src.len() - pos < 16u64 { return .None }
+        let nid = wire.get_u64_le(src, pos)
+        let sc = wire.get_u16_le(src, pos + 12u64).to_u64()
+        let rc = wire.get_u16_le(src, pos + 14u64).to_u64()
+        pos += 16u64
+        if sc > (src.len() - pos) / 24u64 { return .None }
+        let fuel_v = 0u64
+        let charge_v = 0u64
+        let saw_charge = false
+        for _ in 0u64..sc {
+            let sid = wire.get_u16_le(src, pos)
+            let dom = src[pos + 2u64]
+            let amt = wire.get_u64_le(src, pos + 16u64)
+            pos += 24u64
+            if dom == F_DOMAIN_INTERNAL && sid == 0u16 {
+                fuel_v = amt
+            } else if dom == F_DOMAIN_ENERGY {
+                charge_v = amt
+                saw_charge = true
+            } else {
+                return .None
+            }
+        }
+        if !saw_charge || rc > (src.len() - pos) / 4u64 { return .None }
+        pos += rc * 4u64
+        out_nodes.push(SettledNodeVals { node_id: nid, after_fuel: fuel_v, after_charge: charge_v })
+    }
+    if pos != src.len() { return .None }
+    .Some(DecodedFactorySettle {
+        settled_world_tick,
+        simulated_ticks,
+        settlement_seq,
+        net_fe_delta,
+        nodes: move out_nodes,
+    })
+}
+
+priv fn Grid.find_factory_pos(g: Grid, fid: u64) -> Option<u64> {
+    for k in 0u64..g.factories.len() {
+        if g.factories[k].id == fid { return .Some(k) }
+    }
+    .None
+}
+
+priv fn Grid.remove_factory_local(mut g: Grid, idx: u64) -> ParkedFactory {
+    let last = g.factories.len() - 1u64
+    if idx != last { g.factories.swap(idx, last) }
+    let pf = try { g.factories.pop()? } catch {
+        std.NotFound { .. } => return ParkedFactory {
+            id: 0, topology_rev: 0, column: Column { dim: 0, cx: 0, cz: 0 },
+            nodes: [], wires: [], channel_senders: [], edge_count: 0,
+            anchor_local: 0, anchor_world_tick: 0, anchor_epoch: 0, anchor_instance: 0,
+            before_total_fe: 0,
+        },
+    }
+    for k in 0u64..pf.nodes.len() { let _ = g.factory_of.remove(pf.nodes[k].pos) }
+    for k in 0u64..pf.wires.len() { let _ = g.factory_of.remove(pf.wires[k]) }
+    pf
+}
+
+pub fn Grid.discard_factory(mut g: Grid, fid: u64) needs { marrow.Core } {
+    let .Some(idx) = g.find_factory_pos(fid) else { return }
+    let pf = g.remove_factory_local(idx)
+    call_factory_remove(pf.id)
+}
+
+pub fn Grid.discard_all_factories(mut g: Grid) needs { marrow.Core } {
+    while !g.factories.is_empty() {
+        let idx = g.factories.len() - 1u64
+        let pf = g.remove_factory_local(idx)
+        call_factory_remove(pf.id)
+    }
+    g.factory_of = Map.new<Pos, u64>()
+}
+
+priv fn furnator_eligible_for_factory(g: Grid, i: u64) -> Option<(u64, u64, u64)> {
+    let u = g.members[i]
+    if u.s.kind != FURNATOR || !u.loaded || u.retire || u.signal != 0
+        || u.slots[0].id != 0 || u.inputs[1].rest != 0 {
+        return .None
+    }
+    for j in 0u64..g.screens.len() { if g.screens[j].p == u.p { return .None } }
+    let rate_out = u.s.output()
+    if rate_out == 0 || u.credit % rate_out != 0 || u.charge % rate_out != 0 { return .None }
+    let fuel_count = u.slots[1].count
+    let fuel_price = u.inputs[1].fuel
+    if fuel_count > 64 || fuel_price > 64424509410u64 { return .None }
+    if fuel_count > 0 && (fuel_price == 0 || fuel_price % rate_out != 0) { return .None }
+    let .Some(stack_fe) = checked_mul_f(fuel_count, fuel_price) else { return .None }
+    let .Some(init_fuel_fe) = checked_add_f(u.credit, stack_fe) else { return .None }
+    if init_fuel_fe == 0 && u.charge == 0 { return .None }
+    .Some((init_fuel_fe, fuel_price, rate_out))
+}
+
+priv fn cell_eligible_for_factory(g: Grid, i: u64) -> bool {
+    let u = g.members[i]
+    if u.s.kind != CELL || u.s.endless() || !u.loaded || u.retire || u.signal != 0
+        || u.slots[0].id != 0 || u.slots[1].id != 0 {
+        return false
+    }
+    for j in 0u64..g.screens.len() { if g.screens[j].p == u.p { return false } }
+    true
+}
+
+priv fn dir_mask_for_face(u: Unit, face: u8) -> u8 {
+    let code = side_code(u.sides, face)
+    if code == 3u8 { return 0u8 }
+    let m = 0u8
+    if u.s.can_send() && code < 2u8 { m |= F_PORT_SEND }
+    if u.s.can_receive() && (code == 0u8 || code == 2u8) { m |= F_PORT_RECEIVE }
+    m
+}
+
+priv fn add_unique_physical_port(mut ports: Vec<FPortSpec>, mut used: Map<(Pos, u8), bool>, p: Pos, spec: FPortSpec) {
+    if used.contains((p, spec.face)) { return }
+    let _ = used.insert((p, spec.face), true)
+    ports.push(spec)
+}
+
+/// Inspects an unloading column `c` BEFORE members are detached and registers a
+/// typed multi-machine `FactorySubgraph` (`op13`) covering eligible Furnators,
+/// Energy Cells, same-tier Cables, and bound Ender Cells/Gates in column `c`.
+pub fn Grid.park_factories(mut g: Grid, c: Column, positions: [Pos]) -> Map<Pos, bool>
+    needs { marrow.Core, marrow.WorldRead } {
+    let claimed = Map.new<Pos, bool>()
+    if !g.timeline.enabled || !g.timeline.probed || !g.timeline.factories
+        || g.timeline.last.instance == 0 || g.now >= NO_TICK - 100
+        || g.rebuild {
+        return claimed
+    }
+    let .Some(svc) = pulse_service() else { return claimed }
+    let origin = g.timeline.last.total - g.timeline.last.session
+
+    let builds = Vec.new<FNodeBuild>()
+    let member_to_build = Map.new<u64, u64>()
+    let before_total = 0u64
+
+    for j in 0u64..positions.len() {
+        let p = positions[j]
+        if g.factory_of.contains(p) || g.island_of.contains(p) { continue }
+        let .Some(mi) = g.index.lookup(p) else { continue }
+        let u = g.members[mi]
+        if u.s.kind == FURNATOR {
+            let .Some((init_fuel_fe, fuel_price, rate_out)) = furnator_eligible_for_factory(g, mi) else { continue }
+            let .Some(node_fe) = checked_add_f(init_fuel_fe, u.charge) else { continue }
+            let .Some(next_total) = checked_add_f(before_total, node_fe) else { continue }
+            before_total = next_total
+            let bi = builds.len()
+            let _ = member_to_build.insert(mi, bi)
+            builds.push(FNodeBuild {
+                member_idx: mi,
+                node_id: bi + 1u64,
+                is_furnator: true,
+                init_credit: u.credit,
+                init_piece: u.piece,
+                init_count: u.slots[1].count,
+                fuel_price,
+                init_fuel_fe,
+                init_charge: u.charge,
+                cap: u.s.capacity(),
+                rate_out,
+            })
+        } else if cell_eligible_for_factory(g, mi) {
+            let .Some(next_total) = checked_add_f(before_total, u.charge) else { continue }
+            before_total = next_total
+            let bi = builds.len()
+            let _ = member_to_build.insert(mi, bi)
+            builds.push(FNodeBuild {
+                member_idx: mi,
+                node_id: bi + 1u64,
+                is_furnator: false,
+                init_credit: 0,
+                init_piece: 0,
+                init_count: 0,
+                fuel_price: 0,
+                init_fuel_fe: 0,
+                init_charge: u.charge,
+                cap: u.s.capacity(),
+                rate_out: 0,
+            })
+        }
+    }
+    if builds.is_empty() { return claimed }
+
+    let edges = Vec.new<FEdgeSpec>()
+    let edge_seen = Map.new<(u64, u64), bool>()
+    let ports = Vec.new<FPortSpec>()
+    let phys_used = Map.new<(Pos, u8), bool>()
+    let wire_positions = Vec.new<Pos>()
+    let wire_seen = Map.new<Pos, bool>()
+    let chan_senders = Vec.new<ChannelSenderInfo>()
+
+    // 1. Direct machine-to-machine edges and direct exposed external/cross-chunk/Ender ports.
+    for bi in 0u64..builds.len() {
+        let nb = builds[bi]
+        let u = g.members[nb.member_idx]
+        let slot_mask: u64 = if nb.is_furnator { 2u64 } else { 1u64 }
+        for face in 0u8..6u8 {
+            let dm = dir_mask_for_face(u, face)
+            if dm == 0u8 { continue }
+            let q = u.p.neighbor(face)
+            if q.column() == c {
+                if g.index.lookup(q) is .Some(ni) {
+                    let other = g.members[ni]
+                    if other.loaded && !other.retire && other.exposed(face ^ 1) {
+                        if other.s.kind == CABLE { continue } // handled in cable pass below
+                        if member_to_build.lookup(ni) is .Some(obi) {
+                            let onb = builds[obi]
+                            let o_mask: u64 = if onb.is_furnator { 2u64 } else { 1u64 }
+                            if (dm & F_PORT_SEND) != 0u8 && accepted(u.s, side_code(u.sides, face), other.s, side_code(other.sides, face ^ 1)) {
+                                if !edge_seen.contains((nb.node_id, onb.node_id)) {
+                                    let _ = edge_seen.insert((nb.node_id, onb.node_id), true)
+                                    let rate = std.num.min(u.s.rate(), other.s.rate())
+                                    if rate > 0 {
+                                        edges.push(FEdgeSpec { from_id: nb.node_id, to_id: onb.node_id, max_rate: rate, src_mask: slot_mask, dst_mask: o_mask })
+                                    }
+                                }
+                            }
+                            continue
+                        }
+                        if other.s.shared() && other.frequency.valid() && other.signal == 0 {
+                            let cid = ender_channel_id(other.frequency)
+                            let ch_rate = std.num.min(u.s.rate(), other.s.rate())
+                            let ch_dir = 0u8
+                            if (dm & F_PORT_SEND) != 0u8 && accepted(u.s, side_code(u.sides, face), other.s, side_code(other.sides, face ^ 1)) {
+                                ch_dir |= F_PORT_SEND
+                                chan_senders.push(ChannelSenderInfo { freq: other.frequency, max_rate: ch_rate })
+                            }
+                            if (dm & F_PORT_RECEIVE) != 0u8 && accepted(other.s, side_code(other.sides, face ^ 1), u.s, side_code(u.sides, face)) {
+                                ch_dir |= F_PORT_RECEIVE
+                            }
+                            if ch_dir != 0u8 && ch_rate > 0 {
+                                ports.push(FPortSpec {
+                                    node_id: nb.node_id,
+                                    dim: (cid & 0xFFFF_FFFFu64).to_i32(),
+                                    x: (POWAH_ENDER_CHANNEL_NS & 0xFFFF_FFFFu64).to_i32(),
+                                    y: ((POWAH_ENDER_CHANNEL_NS >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                                    z: ((cid >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                                    max_rate: ch_rate,
+                                    slot_mask,
+                                    face: F_PORT_FACE_CHANNEL,
+                                    dir_mask: ch_dir,
+                                })
+                                if !wire_seen.contains(other.p) {
+                                    let _ = wire_seen.insert(other.p, true)
+                                    wire_positions.push(other.p)
+                                }
+                            }
+                            continue
+                        }
+                        // Other unparked Powah machine inside this chunk: don't expose physical port into it.
+                        continue
+                    }
+                }
+            }
+            // Exposed cross-chunk face or non-Powah external neighbor (e.g. Charging Station): expose physical port!
+            add_unique_physical_port(mut ports, mut phys_used, u.p, FPortSpec {
+                node_id: nb.node_id,
+                dim: u.p.dim,
+                x: u.p.x,
+                y: u.p.y,
+                z: u.p.z,
+                max_rate: u.s.rate(),
+                slot_mask,
+                face,
+                dir_mask: dm,
+            })
+        }
+    }
+
+    // 2. Same-tier Cable groups inside column `c`: connect parked endpoints, Ender proxies, and external/cross-chunk cable faces.
+    let visited_cable = Map.new<u64, bool>()
+    for j in 0u64..positions.len() {
+        let p = positions[j]
+        let .Some(start_ci) = g.index.lookup(p) else { continue }
+        let cw = g.members[start_ci]
+        if cw.s.kind != CABLE || !cw.loaded || cw.retire || visited_cable.contains(start_ci) { continue }
+        let tier = cw.s.tier
+        let cable_rate = cw.s.rate()
+        let group_wires: Vec<u64> = [start_ci]
+        let _ = visited_cable.insert(start_ci, true)
+
+        let group_senders = Vec.new<(u64, u64, u64, u64)>()   // (build_idx, node_id, slot_mask, rate)
+        let group_receivers = Vec.new<(u64, u64, u64, u64)>() // (build_idx, node_id, slot_mask, rate)
+        let group_enders = Vec.new<(Frequency, u64, Pos)>()
+        let group_ext_faces = Vec.new<(Pos, u8)>()
+
+        let head = 0u64
+        while head < group_wires.len() {
+            let wi = group_wires[head]
+            head += 1u64
+            let w = g.members[wi]
+            for face in 0u8..6u8 {
+                if !w.exposed(face) { continue }
+                let q = w.p.neighbor(face)
+                if q.column() == c {
+                    if g.index.lookup(q) is .Some(ni) {
+                        let other = g.members[ni]
+                        if other.loaded && !other.retire && other.exposed(face ^ 1) {
+                            if other.s.kind == CABLE {
+                                if other.s.tier == tier && !visited_cable.contains(ni) {
+                                    let _ = visited_cable.insert(ni, true)
+                                    group_wires.push(ni)
+                                }
+                                continue
+                            }
+                            if member_to_build.lookup(ni) is .Some(obi) {
+                                let onb = builds[obi]
+                                let om = if onb.is_furnator { 2u64 } else { 1u64 }
+                                let odm = dir_mask_for_face(other, face ^ 1)
+                                let eff = std.num.min(cable_rate, other.s.rate())
+                                if (odm & F_PORT_SEND) != 0u8 { group_senders.push((obi, onb.node_id, om, eff)) }
+                                if (odm & F_PORT_RECEIVE) != 0u8 { group_receivers.push((obi, onb.node_id, om, eff)) }
+                                continue
+                            }
+                            if other.s.shared() && other.frequency.valid() && other.signal == 0 {
+                                group_enders.push((other.frequency, std.num.min(cable_rate, other.s.rate()), other.p))
+                                continue
+                            }
+                            continue
+                        }
+                    }
+                }
+                group_ext_faces.push((w.p, face))
+            }
+        }
+
+        if group_senders.is_empty() && group_receivers.is_empty() { continue }
+        for k in 0u64..group_wires.len() {
+            let wp = g.members[group_wires[k]].p
+            if !wire_seen.contains(wp) {
+                let _ = wire_seen.insert(wp, true)
+                wire_positions.push(wp)
+            }
+        }
+
+        // Internal cable edges between parked senders and parked receivers.
+        for si in 0u64..group_senders.len() {
+            let (sbi, snid, smask, srate) = group_senders[si]
+            for ri in 0u64..group_receivers.len() {
+                let (rbi, rnid, rmask, rrate) = group_receivers[ri]
+                if snid == rnid || edge_seen.contains((snid, rnid)) { continue }
+                let _ = edge_seen.insert((snid, rnid), true)
+                let rate = std.num.min(srate, rrate)
+                if rate > 0 {
+                    edges.push(FEdgeSpec { from_id: snid, to_id: rnid, max_rate: rate, src_mask: smask, dst_mask: rmask })
+                }
+            }
+        }
+
+        // Wireless Ender channels connected to this cable group.
+        for ei in 0u64..group_enders.len() {
+            let (freq, erate, ep) = group_enders[ei]
+            let cid = ender_channel_id(freq)
+            if !wire_seen.contains(ep) {
+                let _ = wire_seen.insert(ep, true)
+                wire_positions.push(ep)
+            }
+            for si in 0u64..group_senders.len() {
+                let (_, snid, smask, srate) = group_senders[si]
+                let eff = std.num.min(srate, erate)
+                if eff > 0 {
+                    ports.push(FPortSpec {
+                        node_id: snid,
+                        dim: (cid & 0xFFFF_FFFFu64).to_i32(),
+                        x: (POWAH_ENDER_CHANNEL_NS & 0xFFFF_FFFFu64).to_i32(),
+                        y: ((POWAH_ENDER_CHANNEL_NS >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                        z: ((cid >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                        max_rate: eff,
+                        slot_mask: smask,
+                        face: F_PORT_FACE_CHANNEL,
+                        dir_mask: F_PORT_SEND,
+                    })
+                    chan_senders.push(ChannelSenderInfo { freq, max_rate: eff })
+                }
+            }
+            for ri in 0u64..group_receivers.len() {
+                let (_, rnid, rmask, rrate) = group_receivers[ri]
+                let eff = std.num.min(rrate, erate)
+                if eff > 0 {
+                    ports.push(FPortSpec {
+                        node_id: rnid,
+                        dim: (cid & 0xFFFF_FFFFu64).to_i32(),
+                        x: (POWAH_ENDER_CHANNEL_NS & 0xFFFF_FFFFu64).to_i32(),
+                        y: ((POWAH_ENDER_CHANNEL_NS >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                        z: ((cid >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                        max_rate: eff,
+                        slot_mask: rmask,
+                        face: F_PORT_FACE_CHANNEL,
+                        dir_mask: F_PORT_RECEIVE,
+                    })
+                }
+            }
+        }
+
+        // External / cross-chunk cable boundary faces attached directly to the endpoint node (zero relay buffer!).
+        if !group_ext_faces.is_empty() {
+            let have_s = !group_senders.is_empty()
+            let have_r = !group_receivers.is_empty()
+            if have_s && !have_r {
+                let (_, snid, smask, srate) = group_senders[0]
+                for fi in 0u64..group_ext_faces.len() {
+                    let (wp, face) = group_ext_faces[fi]
+                    add_unique_physical_port(mut ports, mut phys_used, wp, FPortSpec {
+                        node_id: snid, dim: wp.dim, x: wp.x, y: wp.y, z: wp.z,
+                        max_rate: srate, slot_mask: smask, face, dir_mask: F_PORT_SEND,
+                    })
+                }
+            } else if have_r && !have_s {
+                let (_, rnid, rmask, rrate) = group_receivers[0]
+                for fi in 0u64..group_ext_faces.len() {
+                    let (wp, face) = group_ext_faces[fi]
+                    add_unique_physical_port(mut ports, mut phys_used, wp, FPortSpec {
+                        node_id: rnid, dim: wp.dim, x: wp.x, y: wp.y, z: wp.z,
+                        max_rate: rrate, slot_mask: rmask, face, dir_mask: F_PORT_RECEIVE,
+                    })
+                }
+            } else if have_s && have_r {
+                // Both sender and receiver on same cable: expose the receiver cell as BOTH so external peers can push or pull.
+                let (_, rnid, rmask, rrate) = group_receivers[0]
+                for fi in 0u64..group_ext_faces.len() {
+                    let (wp, face) = group_ext_faces[fi]
+                    add_unique_physical_port(mut ports, mut phys_used, wp, FPortSpec {
+                        node_id: rnid, dim: wp.dim, x: wp.x, y: wp.y, z: wp.z,
+                        max_rate: rrate, slot_mask: rmask, face, dir_mask: F_PORT_BOTH,
+                    })
+                }
+            }
+        }
+    }
+
+    // Only register a FactorySubgraph if there is at least one edge, port, or active Furnator.
+    let has_furn = for i in 0u64..builds.len() { if builds[i].is_furnator { break true } } else { false }
+    if edges.is_empty() && ports.is_empty() && !has_furn { return claimed }
+
+    let fid = g.next_island_id
+    g.next_island_id += 1u64
+    let .Some(req) = encode_powah_factory_upsert(fid, 1u64, builds.view_of(), edges.view_of(), ports.view_of()) else {
+        return claimed
+    }
+    let resp: [u8; 32] = [0u8; 32]
+    let n = marrow.Core.service_call(svc, OP_FACTORY_SUBGRAPH_UPSERT, req.view_of(), mut resp)
+    if n != 20i64 || wire.get_u16_le(resp, 0u64) != PROTO_VERSION
+        || wire.get_u16_le(resp, 2u64) != STATUS_OK {
+        call_factory_remove(fid)
+        return claimed
+    }
+    let anchor_world_tick = wire.get_u64_le(resp, 4u64)
+    let expected_world = origin + g.now
+    if anchor_world_tick == 0 || anchor_world_tick == NO_TICK
+        || (anchor_world_tick != expected_world && anchor_world_tick != expected_world + 1) {
+        call_factory_remove(fid)
+        return claimed
+    }
+    let anchor_local = anchor_world_tick - origin
+
+    if g.sleepers.len() == 0 && g.islands.is_empty() && g.factories.is_empty() {
+        g.timeline.due = g.now + 40
+    }
+    let snaps = Vec.with_capacity<FactoryMemberSnap>(builds.len())
+    for i in 0u64..builds.len() {
+        let nb = builds[i]
+        let p = g.members[nb.member_idx].p
+        let _ = claimed.insert(p, true)
+        let _ = g.factory_of.insert(p, fid)
+        snaps.push(FactoryMemberSnap {
+            node_id: nb.node_id,
+            pos: p,
+            is_furnator: nb.is_furnator,
+            init_credit: nb.init_credit,
+            init_piece: nb.init_piece,
+            init_count: nb.init_count,
+            fuel_price: nb.fuel_price,
+            init_fuel_fe: nb.init_fuel_fe,
+            init_charge: nb.init_charge,
+        })
+    }
+    for k in 0u64..wire_positions.len() {
+        let wp = wire_positions[k]
+        let _ = claimed.insert(wp, true)
+        let _ = g.factory_of.insert(wp, fid)
+    }
+    g.factories.push(ParkedFactory {
+        id: fid,
+        topology_rev: 1u64,
+        column: c,
+        nodes: move snaps,
+        wires: move wire_positions,
+        channel_senders: move chan_senders,
+        edge_count: edges.len(),
+        anchor_local,
+        anchor_world_tick,
+        anchor_epoch: g.timeline.last.epoch,
+        anchor_instance: g.timeline.last.instance,
+        before_total_fe: before_total,
+    })
+    claimed
+}
+
+priv fn apply_spent_fuel_snap(mut u: Unit, snap: FactoryMemberSnap, after_fuel_fe: u64) -> bool {
+    if after_fuel_fe > snap.init_fuel_fe { return false }
+    let spent = snap.init_fuel_fe - after_fuel_fe
+    if spent == 0 { return true }
+    if spent < snap.init_credit {
+        u.credit = snap.init_credit - spent
+        u.piece = snap.init_piece
+        return true
+    }
+    if spent == snap.init_credit {
+        u.credit = 0
+        u.piece = 0
+        return true
+    }
+    let rem = spent - snap.init_credit
+    if snap.fuel_price == 0 { return false }
+    let full = rem / snap.fuel_price
+    let part = rem % snap.fuel_price
+    let items_used = if part == 0 { full } else { full + 1 }
+    if items_used > snap.init_count || items_used > u.slots[1].count { return false }
+    u.withdraw(1, items_used)
+    if part == 0 {
+        u.credit = 0
+        u.piece = 0
+    } else {
+        u.credit = snap.fuel_price - part
+        u.piece = snap.fuel_price
+    }
+    true
+}
+
+/// Settles one tracked Pulse v0.3.0 FactorySubgraph (`op14`).
+/// Supports `returning` (detach on chunk reload), `claim_only` (`CLAIM_ONLY | DETACH`
+/// zero-duplication break guard), and periodic/save checkpoints (`returning=false`).
+pub fn Grid.settle_factory(mut g: Grid, fid: u64, returning: bool, claim_only: bool)
+    needs { marrow.Core, marrow.WorldRead } {
+    let .Some(idx) = g.find_factory_pos(fid) else { return }
+    let pf = g.remove_factory_local(idx)
+    if !g.timeline.enabled || !g.timeline.factories
+        || g.timeline.last.instance != pf.anchor_instance
+        || g.timeline.last.epoch != pf.anchor_epoch
+        || g.now >= NO_TICK || (!claim_only && pf.anchor_local > g.now) {
+        call_factory_remove(pf.id)
+        return
+    }
+    // Verify no node was mutated externally while unloaded.
+    for k in 0u64..pf.nodes.len() {
+        let sn = pf.nodes[k]
+        let .Some(mi) = g.index.lookup(sn.pos) else { call_factory_remove(pf.id); return }
+        if !claim_only && (g.members[mi].loaded || g.members[mi].retire) {
+            call_factory_remove(pf.id)
+            return
+        }
+        if g.members[mi].charge != sn.init_charge {
+            call_factory_remove(pf.id)
+            return
+        }
+        if sn.is_furnator && (g.members[mi].credit != sn.init_credit || g.members[mi].slots[1].count != sn.init_count) {
+            call_factory_remove(pf.id)
+            return
+        }
+    }
+    if !claim_only {
+        for k in 0u64..pf.wires.len() {
+            let .Some(wi) = g.index.lookup(pf.wires[k]) else { call_factory_remove(pf.id); return }
+            if g.members[wi].loaded || g.members[wi].retire {
+                call_factory_remove(pf.id)
+                return
+            }
+        }
+    }
+
+    let want_ticks = if claim_only { 0u64 } else if g.now > pf.anchor_local { g.now - pf.anchor_local } else { 0u64 }
+    if !claim_only && !returning && want_ticks == 0 {
+        for k in 0u64..pf.nodes.len() { let _ = g.factory_of.insert(pf.nodes[k].pos, pf.id) }
+        for k in 0u64..pf.wires.len() { let _ = g.factory_of.insert(pf.wires[k], pf.id) }
+        g.factories.push(move pf)
+        return
+    }
+
+    let .Some(svc) = pulse_service() else { call_factory_remove(pf.id); return }
+    let flags: u16 = SETTLE_FLAG_RESPECT_FREEZE
+    if returning || claim_only { flags |= SETTLE_FLAG_DETACH }
+    if claim_only { flags |= SETTLE_FLAG_CLAIM_ONLY }
+
+    let req: [u8; 32] = [0u8; 32]
+    wire.put_u16_le(mut req, 0u64, PROTO_VERSION)
+    wire.put_u16_le(mut req, 2u64, flags)
+    wire.put_u64_le(mut req, 4u64, pf.id)
+    wire.put_u64_le(mut req, 12u64, if claim_only { 0u64 } else { std.num.min(want_ticks, MAX_FACTORY_TICKS) })
+    wire.put_u32_le(mut req, 20u64, if claim_only { 0u32 } else { MAX_FACTORY_EVENTS })
+    wire.put_u64_le(mut req, 24u64, pf.topology_rev)
+
+    let buf = Vec.filled<u8>(16_384u64, 0u8)
+    let n = marrow.Core.service_call(svc, OP_FACTORY_SUBGRAPH_SETTLE, req, mut buf.view_of_mut())
+    if n < 48i64 {
+        call_factory_remove(pf.id)
+        return
+    }
+    let .Some(dec) = decode_powah_factory_settle(buf.view_of()[0u64..n.to_u64()], pf, claim_only) else {
+        call_factory_remove(pf.id)
+        return
+    }
+
+    // Strict bounds + exact single-FE conservation across all nodes and signed cross-mod `net_fe_delta`.
+    let after_total = 0u64
+    for k in 0u64..pf.nodes.len() {
+        let sn = pf.nodes[k]
+        let found = false
+        for di in 0u64..dec.nodes.len() {
+            if dec.nodes[di].node_id != sn.node_id { continue }
+            found = true
+            let nv = dec.nodes[di]
+            let .Some(mi) = g.index.lookup(sn.pos) else { call_factory_remove(pf.id); return }
+            if nv.after_charge > g.members[mi].s.capacity() { call_factory_remove(pf.id); return }
+            if sn.is_furnator && nv.after_fuel > sn.init_fuel_fe { call_factory_remove(pf.id); return }
+            if !sn.is_furnator && nv.after_fuel != 0 { call_factory_remove(pf.id); return }
+            let .Some(nf) = checked_add_f(nv.after_fuel, nv.after_charge) else { call_factory_remove(pf.id); return }
+            let .Some(nt) = checked_add_f(after_total, nf) else { call_factory_remove(pf.id); return }
+            after_total = nt
+            break
+        }
+        if !found { call_factory_remove(pf.id); return }
+    }
+
+    let conserved = if dec.net_fe_delta >= 0i64 {
+        let ext = dec.net_fe_delta.to_u64()
+        pf.before_total_fe <= NO_TICK - ext && after_total == pf.before_total_fe + ext
+    } else {
+        let sent = (-dec.net_fe_delta).to_u64()
+        after_total <= NO_TICK - sent && after_total + sent == pf.before_total_fe
+    }
+    if !conserved {
+        call_factory_remove(pf.id)
+        return
+    }
+
+    // Apply settled state atomically to every member node.
+    let changed = false
+    for k in 0u64..pf.nodes.len() {
+        let sn = pf.nodes[k]
+        for di in 0u64..dec.nodes.len() {
+            if dec.nodes[di].node_id != sn.node_id { continue }
+            let nv = dec.nodes[di]
+            let .Some(mi) = g.index.lookup(sn.pos) else { continue }
+            if sn.is_furnator && nv.after_fuel != sn.init_fuel_fe {
+                if !apply_spent_fuel_snap(mut g.members[mi], sn, nv.after_fuel) {
+                    call_factory_remove(pf.id)
+                    return
+                }
+                changed = true
+            }
+            if nv.after_charge != sn.init_charge {
+                g.members[mi].charge = nv.after_charge
+                g.members[mi].changed()
+                changed = true
+            }
+            pf.nodes[k].init_credit = g.members[mi].credit
+            pf.nodes[k].init_piece = g.members[mi].piece
+            pf.nodes[k].init_count = if sn.is_furnator { g.members[mi].slots[1].count } else { 0u64 }
+            pf.nodes[k].init_fuel_fe = nv.after_fuel
+            pf.nodes[k].init_charge = nv.after_charge
+            break
+        }
+    }
+    if changed {
+        g.dirty = true
+        if !g.timeline.island_noted {
+            marrow.Core.log(.Info, "Powah settled unloaded factory")
+            g.timeline.island_noted = true
+        }
+    }
+    if dec.settlement_seq > g.timeline.last.sequence {
+        g.timeline.last.sequence = dec.settlement_seq
+    }
+
+    if !returning && !claim_only {
+        let origin = g.timeline.last.total - g.timeline.last.session
+        pf.anchor_local = if dec.settled_world_tick >= origin { dec.settled_world_tick - origin } else { g.now }
+        pf.anchor_world_tick = dec.settled_world_tick
+        pf.before_total_fe = after_total
+        for k in 0u64..pf.nodes.len() { let _ = g.factory_of.insert(pf.nodes[k].pos, pf.id) }
+        for k in 0u64..pf.wires.len() { let _ = g.factory_of.insert(pf.wires[k], pf.id) }
+        g.factories.push(move pf)
+    }
+}
+
+pub fn Grid.settle_factories(mut g: Grid, returning: bool) needs { marrow.Core, marrow.WorldRead } {
+    if g.factories.is_empty() { return }
+    let elapsed = for k in 0u64..g.factories.len() {
+        if g.factories[k].anchor_local < g.now { break true }
+    } else { false }
+    if !elapsed && !returning { return }
+    if !g.confirm_clock() { return }
+    let ids = Vec.with_capacity<u64>(g.factories.len())
+    for k in 0u64..g.factories.len() { ids.push(g.factories[k].id) }
+    for k in 0u64..ids.len() {
+        g.settle_factory(ids[k], returning, false)
+    }
+}
+
+priv fn call_live_tap_fe(
+    svc: u64,
+    mode: u8,
+    face: u8,
+    dim: i32,
+    x: i32,
+    y: i32,
+    z: i32,
+    want: u64,
+) -> u64 needs { marrow.Core } {
+    if want == 0 { return 0 }
+    let req: [u8; 56] = [0u8; 56]
+    wire.put_u16_le(mut req, 0u64, PROTO_VERSION)
+    wire.put_u16_le(mut req, 2u64, SETTLE_FLAG_RESPECT_FREEZE)
+    req[4u64] = mode
+    req[5u64] = face
+    req[6u64] = F_DOMAIN_ENERGY
+    wire.put_i32_le(mut req, 8u64, dim)
+    wire.put_i32_le(mut req, 12u64, x)
+    wire.put_i32_le(mut req, 16u64, y)
+    wire.put_i32_le(mut req, 20u64, z)
+    wire.put_u64_le(mut req, 24u64, F_RES_ENERGY)
+    wire.put_u32_le(mut req, 36u64, MAX_FACTORY_EVENTS)
+    wire.put_u64_le(mut req, 40u64, want)
+    wire.put_u64_le(mut req, 48u64, MAX_FACTORY_TICKS)
+
+    let resp: [u8; 48] = [0u8; 48]
+    let n = marrow.Core.service_call(svc, OP_FACTORY_LIVE_TAP, req, mut resp)
+    if n != 48i64 || wire.get_u16_le(resp, 0u64) != PROTO_VERSION
+        || wire.get_u16_le(resp, 2u64) != STATUS_OK {
+        return 0
+    }
+    if (resp[4u64] & LIVE_TAP_PEER_FOUND) == 0u8 || resp[6u64] != F_DOMAIN_ENERGY { return 0 }
+    let moved = wire.get_u64_le(resp, 32u64)
+    if moved > want { 0u64 } else { moved }
+}
+
+/// 1 Hz half-loaded live <-> unloaded streaming (`OP_FACTORY_LIVE_TAP`, `op16`).
+/// Pulls from unloaded wireless Ender Channel senders into live `Grid.stores[k]`
+/// and streams across loaded <-> unloaded physical chunk seams with zero per-tick spam.
+pub fn Grid.live_tap_step(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
+    if !g.timeline.enabled || !g.timeline.live_tap || g.rebuild || g.now % 20 != 0 { return }
+    let .Some(svc) = pulse_service() else { return }
+
+    // 1. Wireless Ender Channel live extraction into persistent `Grid.stores[k]`.
+    if !g.factories.is_empty() {
+        let tapped = Map.new<Frequency, bool>()
+        for fi in 0u64..g.factories.len() {
+            for ci in 0u64..g.factories[fi].channel_senders.len() {
+                let cs = g.factories[fi].channel_senders[ci]
+                if tapped.contains(cs.freq) { continue }
+                let _ = tapped.insert(cs.freq, true)
+                let .Some(sk) = g.accounts.lookup(cs.freq) else { continue }
+                let bal = g.stores[sk].amount
+                if bal.fe >= bal.cap { continue }
+                let budget = if cs.max_rate <= NO_TICK / 20u64 { cs.max_rate * 20u64 } else { NO_TICK }
+                let want = std.num.min(bal.cap - bal.fe, budget)
+                let cid = ender_channel_id(cs.freq)
+                let moved = call_live_tap_fe(
+                    svc,
+                    TAP_MODE_EXTRACT,
+                    F_PORT_FACE_CHANNEL,
+                    (cid & 0xFFFF_FFFFu64).to_i32(),
+                    (POWAH_ENDER_CHANNEL_NS & 0xFFFF_FFFFu64).to_i32(),
+                    ((POWAH_ENDER_CHANNEL_NS >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                    ((cid >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
+                    want,
+                )
+                if moved > 0 {
+                    g.stores[sk].amount.fe += moved
+                    g.dirty = true
+                }
+            }
+        }
+    }
+
+    // 2. Physical loaded <-> unloaded chunk seams (`g.direct` faces into unloaded chunks).
+    for di in 0u64..g.direct.len() {
+        let jack = g.direct[di]
+        if !g.members[jack.node].loaded || g.members[jack.node].retire { continue }
+        let up = g.members[jack.node].p
+        let us = g.members[jack.node].s
+        let ubus = g.members[jack.node].bus
+        let dm = dir_mask_for_face(g.members[jack.node], jack.face)
+        let q = up.neighbor(jack.face)
+        if q.available() { continue } // Neighbor chunk is loaded; normal PortBus handles it.
+
+        if us.kind == CABLE {
+            if ubus >= g.lines.len() { continue }
+            let rate_20 = if us.rate() <= NO_TICK / 20u64 { us.rate() * 20u64 } else { NO_TICK }
+            // Try pulling from unloaded peer into first receiver on this cable line with room.
+            let targets = g.lines[ubus].targets.len()
+            for ti in 0u64..targets {
+                let tj = g.lines[ubus].targets[ti]
+                let bal = g.balance(tj.node)
+                if bal.fe >= bal.cap { continue }
+                let want = std.num.min(bal.cap - bal.fe, rate_20)
+                let moved = call_live_tap_fe(svc, TAP_MODE_EXTRACT, jack.face, up.dim, up.x, up.y, up.z, want)
+                if moved > 0 {
+                    g.account(tj.node, true, tj.face, moved)
+                    break
+                }
+                break
+            }
+            // Try pushing from first source on this cable line into unloaded receiver peer.
+            let sources = g.lines[ubus].sources.len()
+            for si in 0u64..sources {
+                let sj = g.lines[ubus].sources[si]
+                let bal = g.balance(sj.node)
+                if bal.fe == 0 { continue }
+                let want = std.num.min(bal.fe, rate_20)
+                let moved = call_live_tap_fe(svc, TAP_MODE_INSERT, jack.face, up.dim, up.x, up.y, up.z, want)
+                if moved > 0 {
+                    g.account(sj.node, false, sj.face, moved)
+                    break
+                }
+                break
+            }
+        } else {
+            let rate_20 = if us.rate() <= NO_TICK / 20u64 { us.rate() * 20u64 } else { NO_TICK }
+            if (dm & F_PORT_RECEIVE) != 0u8 {
+                let bal = g.balance(jack.node)
+                if bal.fe < bal.cap {
+                    let want = std.num.min(bal.cap - bal.fe, rate_20)
+                    let moved = call_live_tap_fe(svc, TAP_MODE_EXTRACT, jack.face, up.dim, up.x, up.y, up.z, want)
+                    if moved > 0 { g.account(jack.node, true, jack.face, moved) }
+                }
+            }
+            if (dm & F_PORT_SEND) != 0u8 {
+                let bal = g.balance(jack.node)
+                if bal.fe > 0 {
+                    let want = std.num.min(bal.fe, rate_20)
+                    let moved = call_live_tap_fe(svc, TAP_MODE_INSERT, jack.face, up.dim, up.x, up.y, up.z, want)
+                    if moved > 0 { g.account(jack.node, false, jack.face, moved) }
+                }
+            }
+        }
+    }
+}

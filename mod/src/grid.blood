@@ -48,6 +48,8 @@ pub struct Grid {
     pub sleepers: Map<Pos, u64>
     pub islands: Vec<ClosedIsland>
     pub island_of: Map<Pos, u64>
+    pub factories: Vec<ParkedFactory>
+    pub factory_of: Map<Pos, u64>
     pub next_island_id: u64
     pub changed_at: u64
     pub reset_epoch: u64
@@ -81,7 +83,7 @@ pub fn grid() -> Grid {
         accounts: Map.new<Frequency, u64>(), stores: [],
         columns: Map.new<Column, Vec<Pos>>(), pending: Map.new<Pos, u8>(),
         signatures: Map.new<u32, u64>(), timeline: timeline(), sleepers: Map.new<Pos, u64>(),
-        islands: [], island_of: Map.new<Pos, u64>(), next_island_id: 1,
+        islands: [], island_of: Map.new<Pos, u64>(), factories: [], factory_of: Map.new<Pos, u64>(), next_island_id: 1,
         changed_at: NO_TICK, reset_epoch: 0, dropped: 0, ready: false,
         members: [], index: Map.new<Pos, u64>(), awake: [], lines: [], direct: [], peers: [], scan_due: 0, effect_cursor: 0,
         devices: known_devices(), active_packs: Map.new<u32, bool>(), switches: [], builds: [], snowball: .None, transmitters: [], screens: [], now: 0, last_hook: NO_TICK, cursor: 0, chunk_cursor: 0,
@@ -108,6 +110,7 @@ pub fn Grid.erase(mut g: Grid, i: u64) {
     let _ = g.index.remove(p)
     let _ = g.sleepers.remove(p)
     let _ = g.island_of.remove(p)
+    let _ = g.factory_of.remove(p)
     if g.columns.remove(p.column()) is .Some(group) {
         for j in 0u64..group.len() {
             if group[j] == p {

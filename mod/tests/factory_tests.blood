@@ -1,0 +1,146 @@
+namespace powah
+
+priv fn make_factory_upsert_ack(anchor: u64, applied: u32, links: u16) -> Vec<u8> {
+    let out = Vec.filled<u8>(20u64, 0u8)
+    wire.put_u16_le(mut out.view_of_mut(), 0u64, 1u16)
+    wire.put_u16_le(mut out.view_of_mut(), 2u64, 0u16)
+    wire.put_u64_le(mut out.view_of_mut(), 4u64, anchor)
+    wire.put_u32_le(mut out.view_of_mut(), 12u64, applied)
+    wire.put_u16_le(mut out.view_of_mut(), 16u64, links)
+    move out
+}
+
+priv fn make_factory_settle_1furn(
+    settled_tick: u64,
+    sim_ticks: u64,
+    seq: u64,
+    net_delta: i64,
+    after_fuel: u64,
+    after_charge: u64,
+) -> Vec<u8> {
+    // 48 header + 24 delta + 16 node + 2*24 slots + 4 rule_progress = 140 bytes
+    let out = Vec.filled<u8>(140u64, 0u8)
+    let s = out.view_of_mut()
+    wire.put_u16_le(mut s, 0u64, 1u16)
+    wire.put_u16_le(mut s, 2u64, 0u16)
+    wire.put_u16_le(mut s, 4u64, 1u16) // 1 node
+    wire.put_u16_le(mut s, 6u64, 1u16) // 1 delta
+    wire.put_u16_le(mut s, 8u64, 0u16) // 0 edge phases
+    s[10u64] = 1u8 // RESP_FLAG_COMPLETED
+    wire.put_u64_le(mut s, 12u64, settled_tick)
+    wire.put_u64_le(mut s, 20u64, sim_ticks)
+    wire.put_u64_le(mut s, 28u64, seq)
+    // Delta 0
+    s[48u64] = 2u8 // DOMAIN_ENERGY
+    wire.put_u64_le(mut s, 56u64, 1u64) // RES_ENERGY
+    wire.put_u64_le(mut s, 64u64, net_delta.to_u64())
+    // Node 1
+    wire.put_u64_le(mut s, 72u64, 1u64)
+    wire.put_u16_le(mut s, 84u64, 2u16) // 2 slots
+    wire.put_u16_le(mut s, 86u64, 1u16) // 1 rule
+    // Slot 0: fuel
+    wire.put_u16_le(mut s, 88u64, 0u16)
+    s[90u64] = 255u8 // DOMAIN_INTERNAL
+    wire.put_u64_le(mut s, 96u64, 1u64)
+    wire.put_u64_le(mut s, 104u64, after_fuel)
+    // Slot 1: energy
+    wire.put_u16_le(mut s, 112u64, 1u16)
+    s[114u64] = 2u8 // DOMAIN_ENERGY
+    wire.put_u64_le(mut s, 120u64, 1u64)
+    wire.put_u64_le(mut s, 128u64, after_charge)
+    move out
+}
+
+test "typed factory parks cross-chunk Furnator + Cable, settles exact negative delta, and rejects unbacked FE" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 10
+        // Furnator at x=14 -> Cable at x=15 (exposes east face into chunk x=16!)
+        let f = add_test(mut g, FURNATOR, 0, 14, 64, 4, 0)
+        let w = add_test(mut g, CABLE, 0, 15, 64, 4, 0)
+        g.members[f].put(1, item(prim.id_hash_full("minecraft:coal"), 4), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g.topology()
+        g.scan_due = g.now + 20
+
+        // Advertise Pulse v0.3.0 features: 0x01BF (clock + islands + typed factory + live tap)
+        register_pulse_clock(s, 0x01BF, 99, 77, 10, 1010, 1)
+        assert g.confirm_clock() && g.timeline.factories && g.timeline.live_tap
+
+        marrow.sim_register_service_reply(s, svc, 13u16, make_factory_upsert_ack(1010, 1, 1).view_of())
+        marrow.sim_register_service_reply(s, svc, 15u16, [1u8, 0u8, 0u8, 0u8])
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.factories.len() == 1 && g.islands.is_empty() && g.sleepers.len() == 0
+        assert g.factory_of.contains(g.members[f].p) && g.factory_of.contains(g.members[w].p)
+
+        // Advance 500 ticks: Furnator burns 10,000 FE and exports -10,000 FE across chunk border!
+        g.now = 510
+        register_pulse_clock(s, 0x01BF, 99, 77, 510, 1510, 2)
+        // First test conservation violation (-9999 delta for 10000 fuel spent) -> must discard cleanly.
+        marrow.sim_register_service_reply(s, svc, 14u16, make_factory_settle_1furn(1510, 500, 3, -9999i64, 182000, 0).view_of())
+        g.settle_factories(false)
+        assert g.factories.is_empty() && g.members[f].slots[1].count == 4 && g.members[f].credit == 0
+
+        // Re-park and settle exact conserving -10,000 FE export.
+        g.members[f].loaded = true
+        g.members[w].loaded = true
+        g.topology()
+        g.scan_due = g.now + 20
+        marrow.sim_register_service_reply(s, svc, 13u16, make_factory_upsert_ack(1510, 1, 1).view_of())
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.factories.len() == 1
+
+        g.now = 1010
+        register_pulse_clock(s, 0x01BF, 99, 77, 1010, 2010, 4)
+        marrow.sim_register_service_reply(s, svc, 14u16, make_factory_settle_1furn(2010, 500, 5, -10000i64, 182000, 0).view_of())
+        g.settle_factories(true)
+        assert g.factories.is_empty()
+        assert g.members[f].charge == 0 && g.members[f].slots[1].count == 3 && g.members[f].credit == 38000
+    }
+}
+
+test "wireless Ender Cell sender parks channel port and 1 Hz live_tap credits Grid store" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 20
+        let freq = Frequency { hi: 111u64, lo: 222u64, channel: 0u8 }
+        assert g.add_channel(freq, Balance { fe: 0, cap: 1000000 })
+
+        let f = add_test(mut g, FURNATOR, 0, 4, 64, 4, 0)
+        let e = add_test(mut g, ENDER_CELL, 0, 5, 64, 4, 0)
+        g.members[e].frequency = freq
+        g.members[f].put(1, item(prim.id_hash_full("minecraft:coal"), 2), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g.topology()
+        g.scan_due = g.now + 20
+
+        register_pulse_clock(s, 0x01BF, 55, 88, 20, 1020, 1)
+        assert g.confirm_clock() && g.timeline.factories && g.timeline.live_tap
+
+        marrow.sim_register_service_reply(s, svc, 13u16, make_factory_upsert_ack(1020, 1, 1).view_of())
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.factories.len() == 1 && g.factories[0].channel_senders.len() == 1
+
+        // Script a 400 FE live tap extraction from the unloaded Ender channel sender.
+        let tap_resp = [0u8; 48]
+        wire.put_u16_le(mut tap_resp, 0u64, 1u16)
+        wire.put_u16_le(mut tap_resp, 2u64, 0u16)
+        tap_resp[4u64] = 1u8 // LIVE_TAP_PEER_FOUND
+        tap_resp[6u64] = 2u8 // DOMAIN_ENERGY
+        wire.put_u64_le(mut tap_resp, 16u64, 1u64) // RES_ENERGY
+        wire.put_u64_le(mut tap_resp, 32u64, 400u64)
+        marrow.sim_register_service_reply(s, svc, 16u16, tap_resp)
+
+        g.rebuild = false
+        g.now = 40
+        g.live_tap_step()
+        let .Some(sk) = g.accounts.lookup(freq) else { assert false; return }
+        assert g.stores[sk].amount.fe == 400u64
+    }
+}

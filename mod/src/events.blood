@@ -27,8 +27,11 @@ pub fn on_world_load() needs { marrow.Core, marrow.Data, marrow.Save } {
 pub fn Grid.checkpoint(mut g: Grid) needs { marrow.Core, marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
     if !g.ready || g.stopped { return }
     g.drain_vanilla()
-    g.settle_sleepers()
-    g.settle_islands(false)
+    if marrow.WorldRead.server_tick_state().is_some() {
+        g.settle_sleepers()
+        g.settle_islands(false)
+        g.settle_factories(false)
+    }
     if !g.persist() {
         g.changed_at = g.now + 40
         marrow.Core.log(.Error, "Powah could not checkpoint machines. Retrying on the next save.")

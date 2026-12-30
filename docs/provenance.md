@@ -1,6 +1,6 @@
 # Source, Artwork Provenance, and Licensing
 
-This repository is an independent, clean-room Blood implementation of **Powah! (Rearchitected)** for **Marrow 0.3.26** and **Minecraft 26.4.1**. It is unofficial and is licensed under **`LGPL-3.0-only`**.
+This repository is an independent, clean-room Blood implementation of **Powah! (Rearchitected)** for **Marrow 0.3.26** and **Minecraft 26.4.1**. It is unofficial and uses a **split license (`MIT AND LGPL-3.0-only`)**: our clean-room Blood implementation, scripts, tests, and documentation are licensed under **`MIT`**, while the bundled upstream gameplay textures and animation metadata (and the combined mod distribution / Marrow registry metadata) are governed by **`LGPL-3.0-only`**.
 
 ## Reference Distribution
 
@@ -19,8 +19,11 @@ Only public documentation, cleared runtime texture assets, distribution metadata
 
 ## Licensing and Notices
 
-- **SPDX identifier:** `LGPL-3.0-only`
-- **Distributed license texts:** Standard verbatim GNU LGPLv3 ([LICENSE](../LICENSE) and [mod/LICENSE](../mod/LICENSE)) and GNU GPLv3 ([LICENSE-GPL](../LICENSE-GPL) and [mod/LICENSE-GPL](../mod/LICENSE-GPL)), alongside [NOTICE](../NOTICE) and [mod/NOTICE](../mod/NOTICE).
+- **Split license:** `MIT AND LGPL-3.0-only`
+  - **Clean-room Blood code, build/test scripts, release tooling, and documentation:** **MIT License** ([LICENSE-MIT](../LICENSE-MIT) and [mod/LICENSE-MIT](../mod/LICENSE-MIT)).
+  - **Bundled upstream Powah! textures & animation metadata (companion asset layer):** **GNU Lesser General Public License v3.0 only (`LGPL-3.0-only`)** ([LICENSE-LGPL](../LICENSE-LGPL) / [mod/LICENSE-LGPL](../mod/LICENSE-LGPL) and [LICENSE-GPL](../LICENSE-GPL) / [mod/LICENSE-GPL](../mod/LICENSE-GPL)).
+  - **Effective combined distribution / Marrow registry license:** `LGPL-3.0-only` (declared in `mod/marrow.blood` for registry compatibility).
+- **Distributed license & notice files:** Split-license overview ([LICENSE](../LICENSE) and [mod/LICENSE](../mod/LICENSE)), verbatim MIT ([LICENSE-MIT](../LICENSE-MIT) and [mod/LICENSE-MIT](../mod/LICENSE-MIT)), verbatim standard GNU LGPLv3 ([LICENSE-LGPL](../LICENSE-LGPL) and [mod/LICENSE-LGPL](../mod/LICENSE-LGPL)), verbatim standard GNU GPLv3 ([LICENSE-GPL](../LICENSE-GPL) and [mod/LICENSE-GPL](../mod/LICENSE-GPL)), and [NOTICE](../NOTICE) / [mod/NOTICE](../mod/NOTICE).
 - **Upstream credits:** Original Powah! © **owmii**, **Technici4n**, **shartte**, and contributors; original textures © their respective creators, including **Cyn** and **SammySemicolon** per the tagged upstream README.
 - **Upstream repository `LICENSE` discrepancy:** The source repository's [`LICENSE` file at `2adc2e31`](https://github.com/Technici4n/Powah/blob/2adc2e31404c55911e08acbf5a9c4de8052c997a/LICENSE) contains two wording substitutions compared to standard LGPLv3 in §§0 and 2 (`powerMode` for `mode` and `gate` for `supply`, plus an `http://` URL). The published CurseForge and Modrinth `7.0.4-alpha` archive (`c9152344...`) contains no altered license file, its `META-INF/neoforge.mods.toml` declares `LGPLv3`, CurseForge links to the standard LGPLv3 text, and Modrinth metadata declares `LGPL-3.0-only`. Accordingly, all shipped artwork is sourced strictly from that published archive and this repository distributes the verbatim standard GNU LGPLv3 and GPLv3 texts while linking and documenting the repository discrepancy in [NOTICE](../NOTICE).
 

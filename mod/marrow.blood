@@ -1,7 +1,7 @@
 Mod {
     id: "powah"
     name: "Powah! (Unofficial Marrow Port)"
-    version: "0.1.0"
+    version: "0.1.1"
     description: "Generate, store and route FE, charge tools and energize crystals. Independent port of Powah! (Rearchitected) 7.0.4-alpha."
     repo: "https://github.com/FloorIsGround/marrow-powah"
     license: "LGPL-3.0-only"

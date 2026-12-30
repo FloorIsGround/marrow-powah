@@ -13,7 +13,7 @@ marrow pack "$out/powah" --no-shrink -o "$out/layers" --json > "$out/pack.json"
 for file in "$out"/layers/*.{marrow,zip}; do
     unzip -qo "$file" -d "$out/packed/powah"
 done
-for file in LICENSE LICENSE-GPL NOTICE; do
+for file in LICENSE LICENSE-MIT LICENSE-LGPL LICENSE-GPL NOTICE; do
     cmp "$file" "$out/packed/powah/$file"
 done
 test -s "$out/packed/powah/content.mcnt"

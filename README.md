@@ -87,7 +87,7 @@ marrow fuse build/unpacked --compile --release --no-export-content --sandbox --c
 marrow inspect build/powah.clot
 ```
 
-Keep the generated `.marrow` code layer and companion hash-named assets `.zip` together when distributing source layers. Include `LICENSE`, `LICENSE-GPL`, and `NOTICE` with redistributions.
+Keep the generated `.marrow` code layer and companion hash-named assets `.zip` together when distributing source layers. Include `LICENSE`, `LICENSE-MIT`, `LICENSE-LGPL`, `LICENSE-GPL`, and `NOTICE` with redistributions.
 
 ## Scope and known differences
 
@@ -99,7 +99,11 @@ Keep the generated `.marrow` code layer and companion hash-named assets `.zip` t
 
 ## Credits & License
 
-Licensed under **GNU Lesser General Public License v3.0 only (`LGPL-3.0-only`)**.
+This repository uses a **split license** (`MIT AND LGPL-3.0-only`, effective combined distribution / Marrow registry license: **`LGPL-3.0-only`**):
+
+- **Clean-room Blood implementation** (`mod/lib.blood`, `mod/src/`, `mod/tests/`, build/test scripts, release tooling, and docs): **MIT License** ([LICENSE-MIT](LICENSE-MIT)).
+- **Bundled upstream Powah! textures & animation metadata** (companion asset layer under `mod/assets/powah/textures/`, listed in [docs/artwork.tsv](docs/artwork.tsv)): **GNU Lesser General Public License v3.0 only (`LGPL-3.0-only`)** ([LICENSE-LGPL](LICENSE-LGPL), [LICENSE-GPL](LICENSE-GPL)).
+- **Combined mod distribution / Marrow registry metadata:** **`LGPL-3.0-only`**.
 
 - Original Powah! © **owmii**, **Technici4n**, **shartte**, and contributors.
 - Original textures © their respective creators, including **Cyn** and **SammySemicolon**.
@@ -107,4 +111,4 @@ Licensed under **GNU Lesser General Public License v3.0 only (`LGPL-3.0-only`)**
 
 This project is an independent community port and has no affiliation with the original developers, Mojang, or Microsoft.
 
-[LGPLv3 License](LICENSE) · [GPLv3 License](LICENSE-GPL) · [Notice](NOTICE) · [Provenance](docs/provenance.md) · [Artwork Inventory](docs/artwork.tsv) · [Verification](docs/verification.md)
+[License Overview](LICENSE) · [MIT License](LICENSE-MIT) · [LGPLv3 License](LICENSE-LGPL) · [GPLv3 License](LICENSE-GPL) · [Notice](NOTICE) · [Provenance](docs/provenance.md) · [Artwork Inventory](docs/artwork.tsv) · [Verification](docs/verification.md)

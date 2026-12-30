@@ -19,9 +19,9 @@ scripts/stage.sh
 - **`scripts/stage.sh`:**
   - `marrow check --sandbox --strict-wiring --check-textures --check-animations --blood`: 0 DAG cycles, 0 strict-wiring violations, 0 sandbox violations, 0 asset reference errors.
   - `marrow pack --no-shrink`: produces two release layers:
-    - Code layer (`powah-0.1.0.marrow`, 45 entries, includes `content.mcnt`, `LICENSE`, `LICENSE-GPL`, and `NOTICE`).
+    - Code layer (`powah-<version>.marrow`, 47 entries, includes `content.mcnt`, `LICENSE`, `LICENSE-MIT`, `LICENSE-LGPL`, `LICENSE-GPL`, and `NOTICE`).
     - Companion assets layer (`powah-assets-<hash>.zip`, 1,267 entries, 845.4 KiB unpacked).
-  - Unpacks both release layers into a clean consumer directory, verifies `LICENSE`, `LICENSE-GPL`, and `NOTICE` byte-for-byte against the repository root, fuses with `marrow fuse --compile --release --no-export-content --sandbox --check-sides --mc 26.4.1`, and verifies the resulting `.clot` via `marrow inspect` (BLAKE3-256 verified, **106 blocks**, **144 items**, **1 entity**, **157 recipes**, `mcnt=259`, `mtag=553`, `mrcp2=157`, `mmdl=663`, `mloc2=146`, `349 c:*` tags).
+  - Unpacks both release layers into a clean consumer directory, verifies `LICENSE`, `LICENSE-MIT`, `LICENSE-LGPL`, `LICENSE-GPL`, and `NOTICE` byte-for-byte against the repository root, fuses with `marrow fuse --compile --release --no-export-content --sandbox --check-sides --mc 26.4.1`, and verifies the resulting `.clot` via `marrow inspect` (BLAKE3-256 verified, **106 blocks**, **144 items**, **1 entity**, **157 recipes**, `mcnt=259`, `mtag=553`, `mrcp2=157`, `mmdl=663`, `mloc2=146`, `349 c:*` tags).
 
 ## Multi-Host Game Verification
 

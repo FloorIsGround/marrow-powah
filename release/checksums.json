@@ -1,0 +1,30 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "powah-0.1.0.marrow",
+      "blake3": "bbdbf76d384daff8114773bd7d2859b842fda767c29c6ed31d91be3f385846ba",
+      "size": 176184,
+      "entries": 45,
+      "sha256": "a86328f930874c3685bebaad84040bf1d46395085ea26e943d5dcef78cbeeb24"
+    },
+    {
+      "kind": "assets",
+      "file": "powah-assets-b57166fc.zip",
+      "blake3": "b57166fcbf67f08aa4e2391c97e5944eeb989a53f47acbd548485fe72b341680",
+      "size": 659053,
+      "entries": 1267,
+      "sha256": "a9c1e3a0616d2e9005a1bfbad0a94ce1c0d857f6d5f21e55c64ff428eca253ac"
+    }
+  ],
+  "gameplay_sha256": {
+    "infusion": "0f06afb50ee4559d7ae2fe8ba68787c573dd10c2bb27557e0699e46fb3fef213",
+    "starter": "2ee6e80802f363653ac2fbf0b462a03168d06266bbaeb49eb78acd06e5524a52",
+    "generators": "003e7b6c5ce44f7feeca14f4c6b41d3a3a9b1b227295f4e84c67a14c648b11ba",
+    "cells": "3c306f69b04998c178fac4317b09367ec3459e3ba69663b9ad1b5840d3e5a07e",
+    "crystal": "4c4f4fcb5e8e898ff0df0958e85b4e52348eec56515e4baa1b023282ce026daa",
+    "reactor": "b9a7f2bff168b4439e161496595a9ccddc624089491f9944eef4ca8192d29270",
+    "reactor-ui": "52cc1925246af7d790f18b753a6afd17f71968b0a5a4044c96758f8eeca29983",
+    "manual": "5711367775817a3c816187f86eb02f15fe3bdadb8ccc3893dcbf3e38b1d00cdf"
+  }
+}

@@ -5,7 +5,7 @@ An unofficial, clean-room Blood port of [Powah! (Rearchitected)](https://github.
 <!-- release-gallery -->
 ![Four Energizing Rods beaming power into an Energizing Orb around an emerald in a workshop.](docs/media/infusion.png)
 
-Install on both client and server · `LGPL-3.0-only` · [Provenance & Licensing](docs/provenance.md) · [Verification & Scope](docs/verification.md)
+[Download 0.1.0](https://github.com/FloorIsGround/marrow-powah/releases/tag/v0.1.0) · Install on both client and server · [Release checks](release/README.md)
 
 <details>
 <summary>More gameplay screenshots</summary>
@@ -26,13 +26,13 @@ All seven craftable tiers of Energy Cells above matching Energy Cables.
 
 Completed Spirited Crystal resting inside the Energizing Orb's glass dome.
 
-![Running 3x4x3 Blazing Reactor multiblock delivering power to Blazing Energy Cells.](docs/media/reactor.png)
+![Running 3×4×3 Blazing Reactor multiblock delivering power to Blazing Energy Cells.](docs/media/reactor.png)
 
 Running 3×4×3 Blazing Reactor multiblock delivering power to Blazing Energy Cells.
 
-![Native Blazing Reactor interface showing live output, fuel/coolant bars, water tank, and mode controls.](docs/media/reactor-ui.png)
+![Native Blazing Reactor interface showing live output, fuel and coolant bars, water tank, and mode controls.](docs/media/reactor-ui.png)
 
-Native Blazing Reactor interface showing live output, fuel/coolant bars, water tank, and mode controls.
+Native Blazing Reactor interface showing live output, fuel and coolant bars, water tank, and mode controls.
 
 ![Native 49-page Powah Field Manual displaying crafting recipes, tier selectors, and machine stats.](docs/media/manual.png)
 

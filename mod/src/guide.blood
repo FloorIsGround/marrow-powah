@@ -155,11 +155,12 @@ pub struct Reader {
     pub depth: u8
     pub announce: bool
     pub requested: bool
+    pub scroll: f32
 }
 
 pub fn reader() -> Reader {
     let start = page(0, 0, 0)
-    Reader { here: start, trail: [start; 16], depth: 0, announce: true, requested: false }
+    Reader { here: start, trail: [start; 16], depth: 0, announce: true, requested: false, scroll: 0.0 }
 }
 
 pub fn Reader.go(mut r: Reader, dest: Page) {
@@ -170,6 +171,7 @@ pub fn Reader.go(mut r: Reader, dest: Page) {
     }
     r.trail[r.depth.to_u64()] = r.here
     r.depth += 1
+    r.scroll = 0.0
     r.here = dest
     r.announce = true
 }
@@ -177,7 +179,21 @@ pub fn Reader.go(mut r: Reader, dest: Page) {
 pub fn Reader.back(mut r: Reader) {
     if r.depth == 0 { return }
     r.depth -= 1
+    r.scroll = 0.0
     r.here = r.trail[r.depth.to_u64()]
+    r.announce = true
+}
+
+// Trackpads deliver fractions of a notch over several frames. Scrolling
+// browses neighbouring pages and leaves Back for explicit navigation.
+pub fn Reader.wheel(mut r: Reader, delta: f32) {
+    if !(delta > 0.0 || delta < 0.0) { return }
+    r.scroll += delta
+    if r.scroll > -1.0 && r.scroll < 1.0 { return }
+    r.here = r.here.shift(r.scroll < 0.0)
+    if r.scroll >= 2.0 || r.scroll <= -2.0 { r.scroll = 0.0 }
+    else if r.scroll > 0.0 { r.scroll -= 1.0 }
+    else { r.scroll += 1.0 }
     r.announce = true
 }
 
@@ -188,9 +204,9 @@ pub fn Reader.navigate(mut r: Reader) needs { marrow.Input } {
     else if marrow.Input.key_just_pressed(marrow.KEY_BACKSPACE) { r.back() }
     else if marrow.Input.key_just_pressed(marrow.KEY_UP) { r.go(page((b.topic + CHAPTERS - 1) % CHAPTERS, 0, b.tier)) }
     else if marrow.Input.key_just_pressed(marrow.KEY_DOWN) { r.go(page((b.topic + 1) % CHAPTERS, 0, b.tier)) }
-    else if scroll < 0.0 || marrow.Input.key_just_pressed(marrow.KEY_RIGHT) || marrow.Input.key_just_pressed(marrow.KEY_PAGE_DOWN) {
+    else if marrow.Input.key_just_pressed(marrow.KEY_RIGHT) || marrow.Input.key_just_pressed(marrow.KEY_PAGE_DOWN) {
         r.go(b.shift(true))
-    } else if scroll > 0.0 || marrow.Input.key_just_pressed(marrow.KEY_LEFT) || marrow.Input.key_just_pressed(marrow.KEY_PAGE_UP) {
+    } else if marrow.Input.key_just_pressed(marrow.KEY_LEFT) || marrow.Input.key_just_pressed(marrow.KEY_PAGE_UP) {
         r.go(b.shift(false))
-    }
+    } else { r.wheel(scroll) }
 }

@@ -125,7 +125,7 @@ priv fn Panel.intro(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.
     p.label("powah.guide.step2", "2. Store FE", 166, 78, 0x1A5A2AFF)
     p.line("Cable a Furnator to a cell.", 95)
     p.label("powah.guide.step3", "3. Energize", 166, 119, 0x1A5A2AFF)
-    p.line("Power a rod beside the orb.", 136)
+    p.line("Power a rod near the orb.", 136)
     p.line("Click items for their recipes.", 160)
 }
 
@@ -178,9 +178,9 @@ priv fn Panel.captures(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marr
         p.sample(mut r, b, content.id_hash(NS, inputs[i]), 101, y)
         p.arrow(124, y)
         p.sample(mut r, b, content.id_hash(NS, outputs[i]), 153, y)
-        let which = if i == 0 { "Zombie, husk" } else { "Endermite or" }
+        let which = if i == 0 { "Zombie, husk or" } else { "Endermite or" }
         p.label("powah.guide.mob.$i", which, 177, y, 0x404040FF)
-        p.label("powah.guide.mob2.$i", if i == 0 { "or zombie vill." } else { "Enderman" }, 177, y + 10, 0x404040FF)
+        p.label("powah.guide.mob2.$i", if i == 0 { "zombie villager" } else { "Enderman" }, 177, y + 10, 0x404040FF)
     }
     p.paragraph(127, ["Use the left item on a mob.", "This consumes the creature.", "Named, owned and mounted", "mobs are protected."])
 }
@@ -195,7 +195,9 @@ priv fn Panel.layout(p: Panel) needs { marrow.Ui } {
             let port = slot is 2 | 4 | 5 | 6 | 8 | 32
             let a = x + 10 * (index % 3)
             let y = 44 + 10 * (index / 3)
-            tile(p.box(a, y, 9, 9), if port { 0xB41F23FFu32 } else { 0x505964FFu32 })
+            let shell = if p.contrast { 0x7C8694FFu32 } else { 0x505964FFu32 }
+            let terminal = if p.contrast { 0xE5484DFFu32 } else { 0xB41F23FFu32 }
+            tile(p.box(a, y, 9, 9), if port { terminal } else { shell })
             if port { tile(p.box(a + 3, y + 3, 3, 3), 0xFFFFFFFF) }
         }
     }

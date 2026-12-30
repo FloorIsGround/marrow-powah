@@ -37,8 +37,7 @@ priv fn Panel.icon(p: Panel, id: u64, count: u64, x: u32, y: u32) needs { marrow
 }
 
 priv fn Panel.well(p: Panel, x: u32, y: u32, size: u32) needs { marrow.Ui } {
-    let sprite = if p.contrast { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
-    marrow.Ui.nine_slice(sprite, p.box(x, y, size, size), 1.0, false, 0xFFFFFFFF)
+    marrow.Ui.nine_slice(theme.SPR_SLOT_LIGHT, p.box(x, y, size, size), 1.0, false, 0xFFFFFFFF)
 }
 
 priv fn Panel.link(p: Panel, mut r: Reader, b: Page, id: u64, count: u64, x: u32, y: u32,
@@ -76,6 +75,7 @@ priv fn Panel.index(p: Panel, mut r: Reader, b: Page, th: kit_vanilla.VanillaThe
         else if row.hovered { tile(box, th.tokens.surface_2) }
         let ink = if current { if p.contrast { 0x121212FFu32 } else { 0xFFFFFFFFu32 } } else { th.tokens.text_primary }
         p.label("powah.guide.chapter.$i", title, 11, y + 4, ink)
+        if current || p.contrast { tile(p.box(75, y, 18, 16), 0x8B8B8BFF) }
         p.icon(emblem(i), 1, 76, y)
         if row.focused { border(box, if current && !p.contrast { 0xFFFF00FFu32 } else { th.tokens.border_focus }) }
         if row.clicked { r.go(page(i, 0, b.tier)) }
@@ -98,7 +98,7 @@ priv fn Panel.tiers(p: Panel, mut r: Reader, b: Page) needs { marrow.Ui, marrow.
         let x = 101 + tier.to_u32() * 22
         if b.topic == 3 && b.number >= 3 && tier < 2 { continue }
         p.link(mut r, b, here.product(), 1, x, 32, 18, .Some(here))
-        if tier == b.tier { border(p.box(x - 1, 31, 20, 20), p.focus_color()) }
+        if tier == b.tier { tile(p.box(x, 51, 18, 2), if p.contrast { 0xFFFFFFFFu32 } else { INK }) }
     }
 }
 

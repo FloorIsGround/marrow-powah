@@ -106,3 +106,19 @@ test "orb status reflects attempted work, completion and a failed recipe" {
     let edge = shorten_beam([1.0f32, 4.0, -2.0], [1.0f32, 4.0, 2.0])
     assert edge[0] == 1.0 && edge[1] == 4.0 && edge[2] > 1.68 && edge[2] < 1.70
 }
+
+test "manual wheel waits for a notch and preserves explicit navigation history" {
+    let r = reader()
+    let home = r.here
+    r.go(page(4, 0, 5))
+    let first = r.here
+    for _ in 0u64..3u64 { r.wheel(-0.25) }
+    assert r.here == first && r.depth == 1
+    r.wheel(-0.25)
+    assert r.here == first.shift(true)
+    r.wheel(8.0)
+    assert r.here == first && r.depth == 1
+    for _ in 0u64..60u64 { r.wheel(-1.0) }
+    r.back()
+    assert r.here == home && r.depth == 0
+}

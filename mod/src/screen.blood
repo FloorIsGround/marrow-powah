@@ -162,7 +162,7 @@ priv fn Panel.reactor(p: Panel, mut c: Client, th: kit_vanilla.VanillaTheme, tip
         else if r.holding { "Standby" } else if r.fuel == 0 { "No fuel" }
         else if d.charge == d.capacity { "Buffer full" } else { "+${compact(d.output)} FE/t" }
     p.label("powah.rate", rate, 27, 20, if d.output > 0 { GAIN } else { TEXT })
-    let selector = p.box(90, 16, 30, 15)
+    let selector = p.box(94, 16, 30, 15)
     let mode = match r.mode { REACTOR_ON => "On", REACTOR_AUTO => "Auto", _ => "Off" }
     if kit_vanilla.mc_button_sdk(th, "powah.automatic", mode, tips, selector) {
         c.send(intent(CHANGE_REACTOR, MISS, 0))
@@ -246,9 +246,10 @@ priv fn Panel.inventory(p: Panel, mut c: Client, th: kit_vanilla.VanillaTheme, t
             else { marrow.WorldRead.player_slot_get(marrow.LOCAL_PLAYER_ID, player_slot(i - n)) }
         let vacant = marrow.stack_handle_is_empty(h)
         let flags = if i >= n { marrow.SLOT_FLAG_PLAYER_INV } else { 0u8 }
-        if i < n && vacant && s.kind != TRANSMITTER && !(s.kind == FURNATOR && i == 1) && !(s.kind == REACTOR && i > 0) {
-            marrow.Ui.nine_slice(if p.contrast { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }, r, 1.0, false, 0xFFFFFFFF)
-            bolt(r)
+        let power_slot = i < n && vacant && s.kind != TRANSMITTER && !(s.kind == FURNATOR && i == 1) && !(s.kind == REACTOR && i > 0)
+        if power_slot || p.contrast {
+            marrow.Ui.nine_slice(theme.SPR_SLOT_LIGHT, r, 1.0, false, 0xFFFFFFFF)
+            if power_slot { bolt(r) }
             flags |= marrow.SLOT_FLAG_NO_FRAME
         }
         let a = kit_vanilla.mc_slot_sdk(th, "powah.slot.$i", item_view(h), flags, r)

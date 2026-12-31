@@ -180,7 +180,7 @@ pub fn Grid.move_items(mut g: Grid, i: u64, pid: u32, a: Intent, creative: bool)
     if !incoming.is_empty() {
         let .Some(stack) = read_item(from_slot(incoming)) else { return false }
         for j in 0u64..n {
-            if classify(g.devices, s, dim, j.to_u8(), stack, incoming.meta_id) is .Some(rule) {
+            if classify_with_packs(g.devices, g.packs, s, dim, j.to_u8(), stack, incoming.meta_id) is .Some(rule) {
                 m.defs[j].max_stack_override = rule.maximum.to_i32()
                 m.add_item_tag(incoming.item_hash, j + 1)
             }
@@ -202,7 +202,7 @@ pub fn Grid.move_items(mut g: Grid, i: u64, pid: u32, a: Intent, creative: bool)
         let out = m.slots[j]
         if out == before[j] || out.is_empty() { next.push(empty()); continue }
         let .Some(stack) = read_item(from_slot(out)) else { return false }
-        let .Some(rule) = classify(g.devices, s, dim, j.to_u8(), stack, out.meta_id) else { return false }
+        let .Some(rule) = classify_with_packs(g.devices, g.packs, s, dim, j.to_u8(), stack, out.meta_id) else { return false }
         if s.kind == TRANSMITTER && stack.bound_to() != .Some(g.members[i].frequency) { return false }
         if stack.count > rule.maximum { return false }
         rules[j] = rule

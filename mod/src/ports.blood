@@ -16,7 +16,7 @@ pub fn permitted_io(q: marrow.PortIoRequest, s: Spec) -> bool {
     if q.domain == marrow.PORT_DOMAIN_FLUID {
         return q.op == marrow.PORT_IO_OP_INSERT && q.resource_hash == s.liquid()
     }
-    q.resource_hash == marrow.PORT_ENERGY_RESOURCE_HASH
+    q.resource_hash == marrow.PORT_ENERGY_RESOURCE_HASH || q.resource_hash == prim.id_hash_full("marrow:fe")
 }
 
 pub fn fluid_offered(stored: u64, request: i64) -> u64 {
@@ -153,7 +153,7 @@ priv fn Grid.items_io(mut g: Grid, i: u64, q: marrow.PortIoRequest)
     for slot in 0u64..g.members[i].slots.len() {
         if !slot_asked(q, slot) { continue }
         if q.op == marrow.PORT_IO_OP_INSERT {
-            let .Some(rule) = classify(g.devices, s, q.dim, slot.to_u8(), a, q.meta_id) else { continue }
+            let .Some(rule) = classify_with_packs(g.devices, g.packs, s, q.dim, slot.to_u8(), a, q.meta_id) else { continue }
             let accept = std.num.min(q.amount.to_u64(), g.members[i].can_fill(slot, a, rule))
             if accept == 0 { continue }
             if approved(q, accept) {

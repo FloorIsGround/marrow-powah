@@ -85,3 +85,77 @@ test "partial peer acceptance charges only the allocated prefix and shares the c
     g.members[w].sides = 0xFFF
     assert g.plan(w, false, 1, NO_TICK).paid == 0
 }
+
+test "energy port accepts marrow:fe alias and cables pull from extract-only external generators without draining bidirectional peers" {
+    let q = marrow.port_io_request_empty()
+    q.domain = marrow.PORT_DOMAIN_ENERGY
+    q.op = marrow.PORT_IO_OP_INSERT
+    q.resource_hash = prim.id_hash_full("marrow:fe")
+    q.amount = 250
+    assert permitted_io(q, spec(CELL, 0))
+
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    marrow.sim_set_chunk_loaded(s, 0, 0, 0, true)
+
+    // External extract-only generator at (0, 64, 0) with 2000 FE (owner slot 9 != self slot 0).
+    let gen_key = marrow.port_endpoint_key(0, 0, 64, 0, prim.FACE_NONE, marrow.PORT_DOMAIN_ENERGY)
+    assert marrow.sim_port_register_full(s, gen_key, 9u16, marrow.PORT_ACCESS_EXTRACT,
+        marrow.PORT_ENERGY_RESOURCE_HASH, 0u32, 2000i64, 10000i64, 0u32)
+
+    // External bidirectional peer (e.g. Ranged Pump) at (0, 64, 2) holding 1500 FE.
+    let pump_key = marrow.port_endpoint_key(0, 0, 64, 2, prim.FACE_NONE, marrow.PORT_DOMAIN_ENERGY)
+    assert marrow.sim_port_register_full(s, pump_key, 10u16, marrow.PORT_ACCESS_BOTH,
+        marrow.PORT_ENERGY_RESOURCE_HASH, 0u32, 1500i64, 32000i64, 0u32)
+
+    let g = grid()
+    let cable = add_test(mut g, CABLE, 0, 1, 64, 0, 0)
+    let cell = add_test(mut g, CELL, 0, 2, 64, 0, 0)
+    let cable2 = add_test(mut g, CABLE, 0, 1, 64, 2, 0)
+    let cell2 = add_test(mut g, CELL, 0, 2, 64, 2, 0)
+    g.topology()
+
+    provide { marrow.SimHost(s) } {
+        g.scan()
+        g.export_power()
+        assert g.members[cell].charge == 500
+        let assert .Some(after_gen) = marrow.sim_port_get(s, gen_key)
+        assert after_gen.amount == 1500
+        // Bidirectional peer must NOT be drained by Powah cable!
+        assert g.members[cell2].charge == 0
+        let assert .Some(after_pump) = marrow.sim_port_get(s, pump_key)
+        assert after_pump.amount == 1500
+    }
+    let _ = (cable, cable2)
+}
+
+test "energy hopper charges batteries inside a double chest while still refusing locked containers" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    marrow.sim_set_chunk_loaded(s, 0, 0, 0, true)
+    let g = grid()
+    let hopper_idx = add_test(mut g, HOPPER, 0, 5, 64, 5, 2000)
+    g.members[hopper_idx].mount = 5 // east -> (6, 64, 5)
+
+    // Register a 54-slot double chest at (6, 64, 5) with a battery in slot 40 (second half).
+    marrow.sim_set_container(s, 0, 6, 64, 5, 54u32, marrow.CONTAINER_FLAG_IS_DOUBLE, "")
+    let bat = item(battery(0), 1)
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0, 6, 64, 5, 1)
+        let assert .Some(bat_h) = bat.live()
+        marrow.sim_set_container_slot(s, 0, 6, 64, 5, 40u16, bat_h, "", 1i64, true, true)
+
+        g.charge_storage(hopper_idx)
+        assert g.members[hopper_idx].charge == 1500
+        let updated = marrow.WorldRead.port_slot_get(0, 6, 64, 5, 4, 40u16)
+        let assert .Some(updated_stack) = read_item(updated)
+        assert updated_stack.fe() == .Some(500)
+
+        // Locked container must still be refused.
+        marrow.sim_set_container(s, 0, 6, 64, 5, 54u32,
+            marrow.CONTAINER_FLAG_IS_DOUBLE | marrow.CONTAINER_FLAG_LOCKED, "")
+        marrow.sim_set_container_slot(s, 0, 6, 64, 5, 40u16, updated, "", 1i64, true, true)
+        g.charge_storage(hopper_idx)
+        assert g.members[hopper_idx].charge == 1500
+    }
+}

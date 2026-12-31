@@ -74,7 +74,7 @@ pub fn Grid.reclassify(mut g: Grid, i: u64) needs { marrow.WorldRead, marrow.Wor
         g.members[i].inputs[j] = plain_input(0)
         if g.members[i].slots[j].id == 0 { continue }
         let .Some(h) = g.members[i].slots[j].live() else { continue }
-        if classify(g.devices, s, g.members[i].p.dim, j.to_u8(), g.members[i].slots[j], h.aux_val.to_u32()) is .Some(rule) {
+        if classify_with_packs(g.devices, g.packs, s, g.members[i].p.dim, j.to_u8(), g.members[i].slots[j], h.aux_val.to_u32()) is .Some(rule) {
             if g.members[i].slots[j].count <= rule.maximum { g.members[i].inputs[j] = rule }
         }
     }
@@ -229,8 +229,9 @@ priv fn Grid.columns_changed(mut g: Grid) needs { marrow.Core, marrow.WorldRead,
     if gap { g.queue_all() }
 }
 
-pub fn Grid.prepare(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+pub fn Grid.prepare(mut g: Grid) needs { marrow.Core, marrow.Data, marrow.WorldRead, marrow.WorldWrite } {
     if !g.ready || g.stopped { return }
+    g.refresh_packs()
     g.drain_vanilla()
     g.columns_changed()
     g.changes()

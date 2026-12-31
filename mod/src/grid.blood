@@ -62,7 +62,10 @@ pub struct Grid {
     pub scan_due: u64
     pub effect_cursor: u64
     pub devices: Map<u64, u64>
+    pub packs: Map<str, u64>
+    pub packs_rev: u64
     pub active_packs: Map<u32, bool>
+    pub armor_busy: Vec<(u32, u16)>
     pub snowball: Option<u32>
     pub transmitters: Vec<u64>
     pub builds: Vec<Assembly>
@@ -86,8 +89,36 @@ pub fn grid() -> Grid {
         islands: [], island_of: Map.new<Pos, u64>(), factories: [], factory_of: Map.new<Pos, u64>(), next_island_id: 1,
         changed_at: NO_TICK, reset_epoch: 0, dropped: 0, ready: false,
         members: [], index: Map.new<Pos, u64>(), awake: [], lines: [], direct: [], peers: [], scan_due: 0, effect_cursor: 0,
-        devices: known_devices(), active_packs: Map.new<u32, bool>(), switches: [], builds: [], snowball: .None, transmitters: [], screens: [], now: 0, last_hook: NO_TICK, cursor: 0, chunk_cursor: 0,
+        devices: known_devices(), packs: Map.new<str, u64>(), packs_rev: NO_TICK, active_packs: Map.new<u32, bool>(), armor_busy: [], switches: [], builds: [], snowball: .None, transmitters: [], screens: [], now: 0, last_hook: NO_TICK, cursor: 0, chunk_cursor: 0,
         rebuild: true, dirty: false, stopped: false, bank: 0,
+    }
+}
+
+pub fn Grid.armor_claimed(g: Grid, pid: u32, slot: u16) -> bool {
+    if slot < 36 || slot > 39 { return false }
+    for entry in g.armor_busy {
+        if entry.0 == pid && entry.1 == slot { return true }
+    }
+    false
+}
+
+pub fn Grid.claim_armor(mut g: Grid, pid: u32, slot: u16) {
+    if slot >= 36 && slot <= 39 { g.armor_busy.push((pid, slot)) }
+}
+
+pub fn Grid.device_limit(g: Grid, a: Stack) -> u64 {
+    limit_with_packs(g.devices, g.packs, a)
+}
+
+pub fn Grid.may_charge(g: Grid, id: u64) -> bool {
+    g.devices.contains(id) || is_gadget(id) || is_jetpack(id) || gadget_fallback(id) != 0
+}
+
+pub fn Grid.refresh_packs(mut g: Grid) needs { marrow.Data } {
+    let rev = marrow.Data.data_revision()
+    if g.packs_rev != rev {
+        g.packs = jetpack_catalog()
+        g.packs_rev = rev
     }
 }
 
@@ -208,12 +239,13 @@ pub fn Grid.topology(mut g: Grid) {
             }
             continue
         }
-        if !g.members[i].s.can_send() { continue }
+        if !g.members[i].s.can_send() && !g.members[i].s.can_receive() { continue }
         for side in 0u8..6u8 {
             if !g.members[i].exposed(side) { continue }
             let q = g.members[i].p.neighbor(side)
             let j = Jack { node: i, face: side }
             if g.live(q) is .Some(n) {
+                if !g.members[i].s.can_send() { continue }
                 if !accepted(g.members[i].s, side_code(g.members[i].sides, side),
                        g.members[n].s, side_code(g.members[n].sides, side ^ 1)) { continue }
                 let l = line(g.members[i].s.rate())

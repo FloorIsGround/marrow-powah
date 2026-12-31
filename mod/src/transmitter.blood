@@ -52,19 +52,21 @@ priv fn Grid.transmit(mut g: Grid, i: u64, pid: u32) needs { marrow.Core, marrow
     let paid = 0u64
     if state == 3 && g.members[i].active && g.members[i].charge > 0
         && marrow.WorldRead.player_uuid(pid) == .Some((g.members[i].frequency.hi, g.members[i].frequency.lo)) {
-        for step in 0u16..37u16 {
+        for step in 0u16..POCKET_SLOTS {
             if paid == rate || g.members[i].charge == 0 { break }
-            let slot = pocket_slot((step + (g.now % 37).to_u16()) % 37)
+            let slot = pocket_slot((step + (g.now % POCKET_SLOTS.to_u64()).to_u16()) % POCKET_SLOTS)
+            if g.armor_claimed(pid, slot) { continue }
             let old = marrow.WorldRead.player_slot_get(pid, slot)
             let id = old.key.bits
-            if old.amount != 1 || (!g.devices.contains(id) && !is_gadget(id)) { continue }
+            if old.amount != 1 || !g.may_charge(id) { continue }
             let .Some(device) = read_item(old) else { continue }
-            let cap = limit(g.devices, device)
+            let cap = g.device_limit(device)
             let budget = std.num.min(rate - paid, g.members[i].charge)
             let accepted = transfer_item(mut device, cap, budget, false)
             if accepted == 0 { continue }
             let .Some(next) = device.live() else { continue }
             if !replace_one(pid, slot, old, next) { continue }
+            g.claim_armor(pid, slot)
             paid += accepted
             g.members[i].charge -= accepted
         }

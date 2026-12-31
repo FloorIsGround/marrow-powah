@@ -112,11 +112,29 @@ priv fn Peer.send(peer: Peer, from: Pos, offered: u64) -> u64 needs { marrow.Wor
     if !v.present || v.owner_mod_slot != peer.owner || (v.access & marrow.PORT_ACCESS_INSERT) == 0
         || v.domain != marrow.PORT_DOMAIN_ENERGY || (v.face != prim.FACE_NONE && v.face != (face ^ 1))
         || (v.resource_hash != 0 && v.resource_hash != marrow.PORT_ENERGY_RESOURCE_HASH) { return 0 }
-    // Pass the physical face even when the registration is unsided. The
-    // receiver uses query_face to enforce its own side-specific settings.
-    let moved = marrow.WorldWrite.port_insert(q.dim, q.x, q.y, q.z, face ^ 1, marrow.PORT_DOMAIN_ENERGY,
+    // Pass the physical face for dynamic endpoints so the receiver can enforce
+    // side-specific settings; static unsided endpoints match their registered face.
+    let target_face = if (v.flags & marrow.PORT_FLAG_DYNAMIC) != 0 { face ^ 1 } else { v.face }
+    let moved = marrow.WorldWrite.port_insert(q.dim, q.x, q.y, q.z, target_face, marrow.PORT_DOMAIN_ENERGY,
         marrow.PORT_ENERGY_RESOURCE_HASH, 0, offered.to_i64(), false)
     if moved <= 0 { 0 } else { std.num.min(moved.to_u64(), offered) }
+}
+
+priv fn Peer.pull(peer: Peer, from: Pos, wanted: u64) -> u64 needs { marrow.WorldRead, marrow.WorldWrite } {
+    let q = peer.p
+    if wanted == 0 || !q.available() { return 0 }
+    let face = peer.contact.face
+    let v = marrow.WorldRead.port_query_neighbor(from.dim, from.x, from.y, from.z, face, marrow.PORT_DOMAIN_ENERGY)
+    // Pull only from strictly extract-only external generators so bidirectional
+    // peers (like Ranged Pumps or external buffers) can never oscillate.
+    if !v.present || v.owner_mod_slot != peer.owner
+        || (v.access & marrow.PORT_ACCESS_EXTRACT) == 0 || (v.access & marrow.PORT_ACCESS_INSERT) != 0
+        || v.domain != marrow.PORT_DOMAIN_ENERGY || (v.face != prim.FACE_NONE && v.face != (face ^ 1))
+        || (v.resource_hash != 0 && v.resource_hash != marrow.PORT_ENERGY_RESOURCE_HASH) { return 0 }
+    let target_face = if (v.flags & marrow.PORT_FLAG_DYNAMIC) != 0 { face ^ 1 } else { v.face }
+    let moved = marrow.WorldWrite.port_extract(q.dim, q.x, q.y, q.z, target_face, marrow.PORT_DOMAIN_ENERGY,
+        marrow.PORT_ENERGY_RESOURCE_HASH, 0, wanted.to_i64(), false)
+    if moved <= 0 { 0 } else { std.num.min(moved.to_u64(), wanted) }
 }
 
 pub fn Grid.export_power(mut g: Grid) needs { marrow.WorldRead, marrow.WorldWrite } {
@@ -134,12 +152,28 @@ pub fn Grid.export_power(mut g: Grid) needs { marrow.WorldRead, marrow.WorldWrit
                 plan.truncate(spent)
                 g.commit_allocation(i, false, side, plan)
             }
+            let intake = g.plan(i, true, side, g.members[i].s.rate())
+            let pulled = peer.pull(p, intake.paid)
+            if pulled > 0 {
+                intake.truncate(pulled)
+                g.commit_allocation(i, true, side, intake)
+            }
         } else {
-            let offer = g.allow(i, false, side)
-            let spent = peer.send(p, offer)
-            if spent > 0 {
-                g.account(i, false, side, spent)
-                g.dirty = true
+            if g.members[i].s.can_send() {
+                let offer = g.allow(i, false, side)
+                let spent = peer.send(p, offer)
+                if spent > 0 {
+                    g.account(i, false, side, spent)
+                    g.dirty = true
+                }
+            }
+            if g.members[i].s.can_receive() {
+                let want = g.allow(i, true, side)
+                let pulled = peer.pull(p, want)
+                if pulled > 0 {
+                    g.account(i, true, side, pulled)
+                    g.dirty = true
+                }
             }
         }
     }
@@ -195,16 +229,16 @@ pub fn Grid.charge_storage(mut g: Grid, i: u64) needs { marrow.WorldRead, marrow
     let loot = [0u8; 1]
     let .Some(info) = marrow.WorldRead.container_info(q.dim, q.x, q.y, q.z, 0, mut loot) else { return }
     if (info.flags & (marrow.CONTAINER_FLAG_HAS_LOOT_TABLE | marrow.CONTAINER_FLAG_LOCKED
-        | marrow.CONTAINER_FLAG_IS_SIDED | marrow.CONTAINER_FLAG_IS_DOUBLE)) != 0 { return }
+        | marrow.CONTAINER_FLAG_IS_SIDED)) != 0 { return }
     let .Some(port) = marrow.WorldRead.port_info(q.dim, q.x, q.y, q.z, face ^ 1) else { return }
-    if port.sided || port.is_multiblock || port.slot_count > 128 { return }
+    if port.sided || port.slot_count > 128 { return }
     let rate = g.members[i].s.rate() / 2
     for idx in 0u16..port.slot_count {
         if g.members[i].charge == 0 { break }
         let old = marrow.WorldRead.port_slot_get(q.dim, q.x, q.y, q.z, face ^ 1, idx)
         if old.amount != 1 { continue }
         let .Some(a) = read_item(old) else { continue }
-        let capacity = limit(g.devices, a)
+        let capacity = g.device_limit(a)
         let fe = transfer_item(mut a, capacity, std.num.min(g.members[i].charge, rate), false)
         if fe == 0 { continue }
         let .Some(new_item) = a.live() else { continue }

@@ -103,6 +103,61 @@ pub fn is_gadget(id: u64) -> bool {
         || id == prim.id_hash_full("mininggadgets:mininggadget")
 }
 
+pub fn is_jetpack(id: u64) -> bool {
+    id == prim.id_hash_full("ironjetpacks:jetpack")
+}
+
+// Documented defaults for Building Gadgets 2 when mounted in a separate content section.
+pub fn gadget_fallback(id: u64) -> u64 {
+    if id == prim.id_hash_full("buildinggadgets2:gadget_building")
+        || id == prim.id_hash_full("buildinggadgets2:gadget_exchanging") { return 500000 }
+    if id == prim.id_hash_full("buildinggadgets2:gadget_copy_paste") { return 1000000 }
+    if id == prim.id_hash_full("buildinggadgets2:gadget_cut_paste") { return 5000000 }
+    if id == prim.id_hash_full("buildinggadgets2:gadget_destruction") { return 2000000 }
+    0
+}
+
+priv fn add_jetpack_def(mut packs: Map<str, u64>, raw: [u8]) {
+    let obj = std.json.Cursor.new(raw)
+    let name = try { obj.field("name")?.as_str()? } catch { std.json.Bad { .. } => return }
+    let key = if name.contains(":") { name.clone() } else { "ironjetpacks:${name}" }
+    let cap = try { obj.field("capacity")?.as_u64()? } catch { std.json.Bad { .. } => return }
+    let disabled = try { obj.field("disable")?.as_bool()? } catch { std.json.Bad { .. } => false }
+    let creative = try { obj.field("creative")?.as_bool()? } catch { std.json.Bad { .. } => false }
+    if disabled || creative || cap == 0 || cap > 0x7FFF_FFFF_FFFF_FFFF {
+        let _ = packs.remove(key)
+        return
+    }
+    let _ = packs.insert(move key, cap)
+}
+
+pub fn jetpack_catalog() -> Map<str, u64> needs { marrow.Data } {
+    let packs = Map.new<str, u64>()
+    let files: Vec<u8> = []
+    let n = marrow.Data.list_data_resources(0u8, "ironjetpacks/jetpacks", ".json", mut files.view_of_mut())
+    if n <= 0 || n.to_u64() > marrow.DATA_RESOURCE_MAX_BYTES { return packs }
+    files = Vec.filled<u8>(n.to_u64(), 0)
+    if marrow.Data.list_data_resources(0u8, "ironjetpacks/jetpacks", ".json", mut files.view_of_mut()) != n { return packs }
+    let list = try { std.text.from_utf8_slice(files.view_of())? } catch { std.Malformed { .. } => return packs }
+    for row in list.lines() {
+        let parts = row.split("\t")
+        if parts.len() != 2 { continue }
+        let depth = try { std.num.parse_u64(parts[1])? } catch {
+            std.Malformed { .. } => continue, std.Overflow { .. } => continue,
+        }
+        if depth == 0 || depth > 0xFFFF_FFFF { continue }
+        let layer = depth.to_u32() - 1
+        let data: Vec<u8> = []
+        let len = marrow.Data.read_data_resource(0u8, parts[0], layer, mut data.view_of_mut())
+        if len <= 0 || len.to_u64() > marrow.DATA_RESOURCE_MAX_BYTES { continue }
+        data = Vec.filled<u8>(len.to_u64(), 0)
+        if marrow.Data.read_data_resource(0u8, parts[0], layer, mut data.view_of_mut()) == len {
+            add_jetpack_def(mut packs, data.view_of())
+        }
+    }
+    packs
+}
+
 pub fn known_devices() -> Map<u64, u64> {
     let devices = Map.new<u64, u64>()
     for t in 0u8..TIER_COUNT {
@@ -135,7 +190,7 @@ pub fn device_catalog() -> Map<u64, u64> needs { marrow.Data } {
 
 pub fn limit(devices: Map<u64, u64>, a: Stack) -> u64 {
     if a.id == 0 || a.count != 1 { return 0 }
-    if !is_gadget(a.id) { return devices.lookup(a.id) ?? 0 }
+    if !is_gadget(a.id) { return devices.lookup(a.id) ?? gadget_fallback(a.id) }
     let .Some(props) = a.patch() else { return 0 }
     let .Some(raw) = props.get_payload("mininggadgets:energy_capacity") else { return 1000000 }
     let .Some(cap) = component.decode_energy_i64(raw) else { return 0 }
@@ -143,6 +198,17 @@ pub fn limit(devices: Map<u64, u64>, a: Stack) -> u64 {
     match cap {
         1000000 | 2000000 | 5000000 | 10000000 => cap.to_u64(), _ => 0,
     }
+}
+
+pub fn limit_with_packs(devices: Map<u64, u64>, packs: Map<str, u64>, a: Stack) -> u64 {
+    if a.id == 0 || a.count != 1 { return 0 }
+    if is_jetpack(a.id) {
+        let .Some(props) = a.patch() else { return 0 }
+        let .Some(raw) = props.get_payload("ironjetpacks:jetpack_id") else { return 0 }
+        let name = try { std.text.from_utf8_slice(raw)? } catch { std.Malformed { .. } => return 0 }
+        return packs.lookup(name) ?? 0
+    }
+    limit(devices, a)
 }
 
 // Conversion is staged before committing either endpoint. A full component
@@ -178,7 +244,7 @@ pub fn stack_size(h: marrow.StackHandle) -> u64 needs { marrow.WorldRead } {
     std.num.clamp(d.max_stack.to_u64(), 1u64, 99u64)
 }
 
-pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, token: u32)
+pub fn classify_with_packs(devices: Map<u64, u64>, packs: Map<str, u64>, s: Spec, dim: i32, slot: u8, a: Stack, token: u32)
     -> Option<Input> needs { marrow.WorldRead } {
     if slot >= s.slots() || a.id == 0 { return .None }
     if s.kind == ORB {
@@ -194,7 +260,7 @@ pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, t
         let bound = if f.remainder_hash == 0 { stack_size(handle(a.id, 1, token)) } else { 1u64 }
         return .Some(Input { maximum: bound, fuel: price, rest: f.remainder_hash, cap: 0 })
     }
-    let capacity = limit(devices, a)
+    let capacity = limit_with_packs(devices, packs, a)
     if s.drains(slot) && identify(a.id) is .Some(source) {
         if source.kind == REACTOR || source.endless() { return .None }
         capacity = source.capacity()
@@ -202,4 +268,9 @@ pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, t
     let .Some(amount) = a.fe() else { return .None }
     if capacity == 0 || amount > capacity { return .None }
     .Some(Input { maximum: 1, fuel: 0, rest: 0, cap: capacity })
+}
+
+pub fn classify(devices: Map<u64, u64>, s: Spec, dim: i32, slot: u8, a: Stack, token: u32)
+    -> Option<Input> needs { marrow.WorldRead } {
+    classify_with_packs(devices, Map.new<str, u64>(), s, dim, slot, a, token)
 }

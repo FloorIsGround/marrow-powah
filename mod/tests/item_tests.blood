@@ -46,3 +46,88 @@ test "charge spoofing and invalid device identity fail closed" {
     gadget.data.push(1)
     assert !gadget.valid() && gadget.fe() is .None
 }
+
+test "iron jetpacks data resources and building gadgets fallbacks charge across armor slots" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let path = "ironjetpacks:ironjetpacks/jetpacks/wood.json"
+    marrow.sim_push_data_resource(s, 0u8, path, "{\"name\":\"wood\",\"capacity\":20000}")
+    marrow.sim_set_data_revision(s, 1u64)
+
+    let g = grid()
+    let bg = item(prim.id_hash_full("buildinggadgets2:gadget_building"), 1)
+    assert g.device_limit(bg) == 500000
+
+    let pack = item(prim.id_hash_full("ironjetpacks:jetpack"), 1)
+    let jp = component.ComponentPatch.new()
+    jp.set_key("ironjetpacks:jetpack_id", "ironjetpacks:wood")
+    jp.set_key("ironjetpacks:jetpack_hover", [1u8])
+    let assert .Some(jp_raw) = component.encode_patch_checked(jp)
+    pack.data = move jp_raw
+
+    let pid = 1u32
+    let _ = marrow.sim_add_player(s, pid, 0, marrow.Vec3d { x: 0.0, y: 64.0, z: 0.0 })
+    let vitals = marrow.player_vitals_empty()
+    vitals.health = 20.0
+    vitals.max_health = 20.0
+    marrow.sim_set_player_vitals(s, pid, .Some(vitals))
+
+    let bat = item(battery(0), 1)
+    assert bat.set_energy(50000, 1000000)
+    assert bat.charging_set(true)
+
+    provide { marrow.SimHost(s) } {
+        g.refresh_packs()
+        assert g.device_limit(pack) == 20000
+
+        // Place active battery in hotbar slot 0 and Iron Jetpack in chestplate armor slot 38.
+        let assert .Some(bat_h) = bat.live()
+        let assert .Some(pack_h) = pack.live()
+        assert player_move(pid, 0, bat_h, 1, false) == 1
+        assert marrow.WorldWrite.set_player_slot(pid, 38, pack_h)
+
+        g.now = 10
+        g.armor_busy.clear()
+        g.portable_power()
+
+        let worn = marrow.WorldRead.player_slot_get(pid, 38)
+        let assert .Some(worn_stack) = read_item(worn)
+        assert worn_stack.fe() == .Some(1000)
+        let pocket = marrow.WorldRead.player_slot_get(pid, 0)
+        let assert .Some(pocket_stack) = read_item(pocket)
+        assert pocket_stack.fe() == .Some(49000)
+
+        // Same-tick Player Transmitter must respect armor_busy (no stale overwrite),
+        // then charge armor slot 38 on the next tick once armor_busy clears.
+        let assert .Some((hi, lo)) = marrow.WorldRead.player_uuid(pid)
+        let card_item = item(prim.id_hash_full("powah:binding_card"), 1)
+        let freq = Frequency { hi, lo, channel: 0 }
+        assert card_item.bind(freq)
+        let tx = add_test(mut g, TRANSMITTER, 0, 0, 64, 0, 5000)
+        g.members[tx].frequency = freq
+        g.members[tx].put(0, move card_item, plain_input(1))
+        g.topology()
+        g.send_to_players()
+        // Armor slot 38 was already claimed this tick so it stays at 1000 FE (no stale overwrite),
+        // while the transmitter recharged the hotbar battery in slot 0 (49000 -> 50000).
+        let worn_same = marrow.WorldRead.player_slot_get(pid, 38)
+        let assert .Some(worn_same_stack) = read_item(worn_same)
+        assert worn_same_stack.fe() == .Some(1000)
+        assert g.members[tx].charge == 4000
+
+        g.now = 11
+        g.armor_busy.clear()
+        g.send_to_players()
+
+        let worn2 = marrow.WorldRead.player_slot_get(pid, 38)
+        let assert .Some(worn_stack2) = read_item(worn2)
+        assert worn_stack2.fe() == .Some(2000)
+        assert g.members[tx].charge == 3000
+
+        // Disabled/creative jetpack definitions are rejected after data reload.
+        marrow.sim_push_data_resource(s, 0u8, path, "{\"name\":\"wood\",\"capacity\":99999,\"creative\":true}")
+        marrow.sim_set_data_revision(s, 2u64)
+        g.refresh_packs()
+        assert g.device_limit(pack) == 0
+    }
+}

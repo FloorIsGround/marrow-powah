@@ -85,6 +85,7 @@ pub fn Grid.advance(mut g: Grid) needs { marrow.Core, marrow.WorldRead, marrow.W
     }
     g.live_tap_step()
     if !g.builds.is_empty() { g.build_tick() }
+    g.armor_busy.clear()
     g.change_modes()
     g.portable_power()
     if g.rebuild { return }

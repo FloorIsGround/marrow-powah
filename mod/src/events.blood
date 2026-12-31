@@ -9,6 +9,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.Data, marrow.Save } {
     let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
     if load_grid() is .Some(db) {
         db.devices = device_catalog()
+        db.refresh_packs()
         db.snowball = marrow.Data.find_def_id(content.TBL_ENTITY.to_u8(), prim.id_hash_full("powah:charged_snowball"))
         let switch_value = marrow.Save.cfg_get("unloaded_progress", "true")
         db.timeline.enabled = switch_value == "true" || switch_value == "1" || switch_value == "on"
@@ -131,7 +132,7 @@ pub fn on_block_break_committed(e: marrow.BlockBreakCommittedEvent) needs { marr
     marrow.state_release(move lease)
 }
 
-pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+pub fn on_server_tick() needs { marrow.Core, marrow.Data, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
     let .Some(lease) = marrow.state_claim_server<Grid>(grid) else { return }
     if lease.value.ready && !lease.value.stopped {
         lease.value.prepare()

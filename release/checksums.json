@@ -2,11 +2,11 @@
   "layers": [
     {
       "kind": "code",
-      "file": "powah-0.1.5.marrow",
-      "blake3": "f764e544922f0a264e77d248e335fad654e75296b31d4b23a1012ca18c2ee2e8",
-      "size": 196171,
+      "file": "powah-0.1.6.marrow",
+      "blake3": "f0642a41b3d4e9bb58e996031e9d396af0ae47620b3996ddf3cc8842e6c86280",
+      "size": 197833,
       "entries": 49,
-      "sha256": "b24e67bdadeb6f85e9b4d42222ee231b9c0ad4d0e041007fce0a204b83215800"
+      "sha256": "241b3c1a5a5e9ef6206d2bd5d25cc5315db7a9de1404d92dec0405491e583d78"
     },
     {
       "kind": "assets",

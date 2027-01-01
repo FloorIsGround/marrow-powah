@@ -37,6 +37,17 @@ test "verify service version, features, mount, running state and reserved bytes"
     clock[4] = 0
     ping[7] = 0
     assert read_clock(ping, clock, status) is .Some(_)
+    // WorldWrite.tick_hold (frozen=false, runs_normally=false, stepping=false) sets GOV_FLAG_FROZEN (1) per v1 §5.4.
+    status.frozen = false
+    status.stepping = false
+    status.runs_normally = false
+    clock[5] = 1
+    clock[4] = 0
+    ping[7] = 0
+    assert read_clock(ping, clock, status) is .None
+    clock[4] = 1
+    ping[7] = 1
+    assert read_clock(ping, clock, status) is .Some(_)
     clock[2] = 1
     assert read_clock(ping, clock, status) is .None
 }

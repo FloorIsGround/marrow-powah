@@ -36,7 +36,7 @@ pub fn read_clock(status: [u8], value: [u8], tick: marrow.ServerTickState) -> Op
     if wire.get_u32_le(status, 0) != 1 || wire.get_u32_le(value, 0) != 1 { return .None }
     if (wire.get_u16_le(status, 10) & 0x1F) != 0x1F || wire.get_u16_le(value, 6) != 0 { return .None }
     let flags = if tick.sprinting { 2u8 } else { 0u8 }
-    if tick.frozen && !tick.stepping && !tick.runs_normally { flags |= 1 }
+    if (tick.frozen || !tick.runs_normally) && !tick.stepping { flags |= 1 }
     let mounted = if tick.runs_normally { 3u8 } else { 1u8 }
     if status[7] != flags || value[4] != flags || value[5] != mounted { return .None }
     let point = Reading {
@@ -77,22 +77,44 @@ pub fn pulse_service() -> Option<u64> needs { marrow.Core } {
     .None
 }
 
-priv fn provider(ts: marrow.ServerTickState) -> Option<(Reading, u16)> needs { marrow.Core } {
-    let .Some(service) = pulse_service() else { return .None }
+priv fn provider(ts: marrow.ServerTickState) -> (Option<(Reading, u16)>, bool) needs { marrow.Core } {
+    let .Some(service) = pulse_service() else { return (.None, true) }
     let request = [1u8, 0u8, 0u8, 0u8]
     let status = [0u8; 24]
     let clock = [0u8; 32]
-    if marrow.Core.service_call(service, 1, request, mut status) != 24
-        || marrow.Core.service_call(service, 6, request, mut clock) != 32 { return .None }
-    let .Some(point) = read_clock(status, clock, ts) else { return .None }
-    .Some((point, wire.get_u16_le(status, 10)))
+    let n1 = marrow.Core.service_call(service, 1, request, mut status)
+    if n1 < 0i64 { return (.None, true) }
+    if n1 != 24i64 { return (.None, false) }
+    let n2 = marrow.Core.service_call(service, 6, request, mut clock)
+    if n2 < 0i64 { return (.None, true) }
+    if n2 != 32i64 { return (.None, false) }
+    let .Some(point) = read_clock(status, clock, ts) else { return (.None, false) }
+    (.Some((point, wire.get_u16_le(status, 10))), false)
+}
+
+/// Resets cached Pulse probe/handle state and drops local parked projections
+/// without issuing remote IPC to a quarantined or hot-reloaded handle.
+pub fn Grid.reset_pulse_probe(mut g: Grid) {
+    g.timeline.probed = false
+    g.timeline.islands = false
+    g.timeline.factories = false
+    g.timeline.live_tap = false
+    g.timeline.last = Reading { instance: 0, epoch: 0, total: 0, session: 0, sequence: 0 }
+    g.sleepers = Map.new<Pos, u64>()
+    g.islands.clear()
+    g.island_of = Map.new<Pos, u64>()
+    g.factories.clear()
+    g.factory_of = Map.new<Pos, u64>()
 }
 
 pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.WorldRead } {
     if !g.timeline.enabled { return false }
     let first = !g.timeline.probed
+    let transport_err = false
     if marrow.WorldRead.server_tick_state() is .Some(ts) {
-        if provider(ts) is .Some((point, feats)) {
+        let (res, err) = provider(ts)
+        transport_err = err
+        if res is .Some((point, feats)) {
             if g.timeline.observe(.Some(point), g.now, ts.runs_normally) {
                 g.timeline.islands = (feats & 0x0020) != 0
                 g.timeline.factories = (feats & FEAT_TYPED_FACTORY_ISLANDS) != 0
@@ -104,6 +126,12 @@ pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.World
             let _ = g.timeline.observe(.None, g.now, ts.runs_normally)
         }
     }
+    if transport_err && !first {
+        g.reset_pulse_probe()
+        g.timeline.enabled = true
+        marrow.Core.log(.Warn, "Powah Pulse transport lost, reset probe and cleared parked state")
+        return false
+    }
     g.timeline.enabled = false
     g.timeline.islands = false
     g.timeline.factories = false
@@ -111,8 +139,15 @@ pub fn Grid.confirm_clock(mut g: Grid) -> bool needs { marrow.Core, marrow.World
     if first { marrow.Core.log(.Info, "Powah unloaded=paused") }
     else { marrow.Core.log(.Warn, "Powah clock continuity lost, unloaded fuel paused") }
     g.sleepers = Map.new<Pos, u64>()
-    g.discard_all_islands()
-    g.discard_all_factories()
+    if transport_err {
+        g.islands.clear()
+        g.island_of = Map.new<Pos, u64>()
+        g.factories.clear()
+        g.factory_of = Map.new<Pos, u64>()
+    } else {
+        g.discard_all_islands()
+        g.discard_all_factories()
+    }
     false
 }
 

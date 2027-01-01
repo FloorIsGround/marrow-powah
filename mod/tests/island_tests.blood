@@ -292,3 +292,61 @@ test "retired wire rejects periodic settle with zero FE change" {
         assert g.members[f].charge == 0 && g.members[c].charge == 0 && g.members[f].slots[1].count == 4
     }
 }
+
+test "island settle matches tick_hold GOV_FLAG_FROZEN and recovers from negative service_call" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 10
+        let (f, w, c) = setup_closed_line(mut g, 0, 4)
+        register_pulse_clock(s, 0x003F, 42, 77, 10, 1010, 1)
+        assert g.confirm_clock()
+        marrow.sim_register_service_reply(s, svc, 7u16, make_upsert_ack(1010, 3))
+        marrow.sim_register_service_reply(s, svc, 9u16, [1u8, 0u8, 0u8, 0u8])
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.islands.len() == 1
+
+        // Under tick_hold (frozen=false, runs_normally=false, stepping=false), GOV_FLAG_FROZEN=1 is expected.
+        g.now = 110
+        let ts = marrow.server_tick_state_default()
+        ts.frozen = false
+        ts.stepping = false
+        ts.runs_normally = false
+        marrow.sim_set_server_tick_state(s, .Some(ts))
+        let ping = [0u8; 24]
+        let clock = [0u8; 32]
+        island_clock_frames(mut ping, mut clock, 0x003F, 42, 77, 110, 1110, 2)
+        ping[7u64] = 1u8
+        clock[4u64] = 1u8
+        clock[5u64] = 1u8
+        marrow.sim_register_service_reply(s, svc, 1u16, ping)
+        marrow.sim_register_service_reply(s, svc, 6u16, clock)
+        let hold_reply = make_settle_reply(0, 1, 1110, 100, 3, 190000, 0, 2000)
+        hold_reply[7u64] = 1u8 // GOV_FLAG_FROZEN
+        marrow.sim_register_service_reply(s, svc, 8u16, hold_reply)
+        g.settle_islands(false)
+        assert g.islands.len() == 1 && g.members[c].charge == 2000
+
+        // Negative service_call on op8 resets probe cleanly without remote op9 call.
+        g.now = 210
+        ts.runs_normally = true
+        marrow.sim_set_server_tick_state(s, .Some(ts))
+        register_pulse_clock(s, 0x003F, 42, 77, 210, 1210, 4)
+        marrow.sim_register_service_error(s, svc, 8u16, marrow.SERVICE_ERR_TRAPPED)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            st.service_bus.calls.truncate(0u64)
+        })
+        g.settle_islands(false)
+        assert !g.timeline.probed && !g.timeline.islands && g.islands.is_empty()
+        assert g.members[c].charge == 2000
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            for ci in 0u64..st.service_bus.calls.len() {
+                assert st.service_bus.calls[ci].op != 9u16
+            }
+        })
+        let _ = w
+    }
+}

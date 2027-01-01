@@ -30,8 +30,13 @@ priv const RESP_FLAG_COMPLETED: u8 = 1u8 << 0u8
 
 priv const F_DOMAIN_ENERGY: u8 = 2u8
 priv const F_DOMAIN_INTERNAL: u8 = 255u8
-priv const F_RES_ENERGY: u64 = 1u64
+priv const F_RES_ENERGY: u64 = marrow.PORT_ENERGY_RESOURCE_HASH
+priv const F_RES_ENERGY_LEGACY: u64 = 1u64
 priv const F_RES_FUEL: u64 = 1u64
+
+priv fn is_energy_key(k: u64) -> bool {
+    k == F_RES_ENERGY || k == F_RES_ENERGY_LEGACY
+}
 priv const F_SLOT_FUEL: u8 = 3u8
 priv const F_SLOT_ENERGY: u8 = 4u8
 priv const F_NODE_ENABLED: u8 = 1u8 << 0u8
@@ -323,7 +328,7 @@ priv fn decode_powah_factory_settle(
     let net_fe_delta: i64 = 0i64
     for di in 0u64..delta_count {
         let doff = pos + di * 24u64
-        if src[doff] == F_DOMAIN_ENERGY && wire.get_u64_le(src, doff + 8u64) == F_RES_ENERGY
+        if src[doff] == F_DOMAIN_ENERGY && is_energy_key(wire.get_u64_le(src, doff + 8u64))
             && wire.get_u32_le(src, doff + 4u64) == 0u32 {
             net_fe_delta = wire.get_u64_le(src, doff + 16u64).to_i64()
         }
@@ -346,11 +351,12 @@ priv fn decode_powah_factory_settle(
         for _ in 0u64..sc {
             let sid = wire.get_u16_le(src, pos)
             let dom = src[pos + 2u64]
+            let key = wire.get_u64_le(src, pos + 8u64)
             let amt = wire.get_u64_le(src, pos + 16u64)
             pos += 24u64
             if dom == F_DOMAIN_INTERNAL && sid == 0u16 {
                 fuel_v = amt
-            } else if dom == F_DOMAIN_ENERGY {
+            } else if dom == F_DOMAIN_ENERGY && is_energy_key(key) {
                 charge_v = amt
                 saw_charge = true
             } else {
@@ -776,6 +782,10 @@ pub fn Grid.park_factories(mut g: Grid, c: Column, positions: [Pos]) -> Map<Pos,
     }
     let resp: [u8; 32] = [0u8; 32]
     let n = marrow.Core.service_call(svc, OP_FACTORY_SUBGRAPH_UPSERT, req.view_of(), mut resp)
+    if n < 0i64 {
+        g.reset_pulse_probe()
+        return claimed
+    }
     if n != 20i64 || wire.get_u16_le(resp, 0u64) != PROTO_VERSION
         || wire.get_u16_le(resp, 2u64) != STATUS_OK {
         call_factory_remove(fid)
@@ -928,7 +938,15 @@ pub fn Grid.settle_factory(mut g: Grid, fid: u64, returning: bool, claim_only: b
 
     let buf = Vec.filled<u8>(16_384u64, 0u8)
     let n = marrow.Core.service_call(svc, OP_FACTORY_SUBGRAPH_SETTLE, req, mut buf.view_of_mut())
-    if n < 48i64 {
+    if n == marrow.SERVICE_ERR_TOO_SMALL {
+        buf = Vec.filled<u8>(MAX_FACTORY_IO, 0u8)
+        n = marrow.Core.service_call(svc, OP_FACTORY_SUBGRAPH_SETTLE, req, mut buf.view_of_mut())
+    }
+    if n < 0i64 {
+        g.reset_pulse_probe()
+        return
+    }
+    if n < 48i64 || n.to_u64() > buf.len() {
         call_factory_remove(pf.id)
         return
     }
@@ -1043,8 +1061,8 @@ priv fn call_live_tap_fe(
     y: i32,
     z: i32,
     want: u64,
-) -> u64 needs { marrow.Core } {
-    if want == 0 { return 0 }
+) -> i64 needs { marrow.Core } {
+    if want == 0 { return 0i64 }
     let req: [u8; 56] = [0u8; 56]
     wire.put_u16_le(mut req, 0u64, PROTO_VERSION)
     wire.put_u16_le(mut req, 2u64, SETTLE_FLAG_RESPECT_FREEZE)
@@ -1062,13 +1080,16 @@ priv fn call_live_tap_fe(
 
     let resp: [u8; 48] = [0u8; 48]
     let n = marrow.Core.service_call(svc, OP_FACTORY_LIVE_TAP, req, mut resp)
+    if n < 0i64 { return n }
     if n != 48i64 || wire.get_u16_le(resp, 0u64) != PROTO_VERSION
         || wire.get_u16_le(resp, 2u64) != STATUS_OK {
-        return 0
+        return 0i64
     }
-    if (resp[4u64] & LIVE_TAP_PEER_FOUND) == 0u8 || resp[6u64] != F_DOMAIN_ENERGY { return 0 }
+    if (resp[4u64] & LIVE_TAP_PEER_FOUND) == 0u8 || resp[6u64] != F_DOMAIN_ENERGY { return 0i64 }
     let moved = wire.get_u64_le(resp, 32u64)
-    if moved > want { 0u64 } else { moved }
+    if moved == 0u64 || moved > want || moved > 0x7FFF_FFFF_FFFF_FFFFu64 { return 0i64 }
+    if !is_energy_key(wire.get_u64_le(resp, 16u64)) { return 0i64 }
+    moved.to_i64()
 }
 
 /// 1 Hz half-loaded live <-> unloaded streaming (`OP_FACTORY_LIVE_TAP`, `op16`).
@@ -1102,8 +1123,12 @@ pub fn Grid.live_tap_step(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
                     ((cid >> 32u64) & 0xFFFF_FFFFu64).to_i32(),
                     want,
                 )
-                if moved > 0 {
-                    g.stores[sk].amount.fe += moved
+                if moved < 0i64 {
+                    g.reset_pulse_probe()
+                    return
+                }
+                if moved > 0i64 {
+                    g.stores[sk].amount.fe += moved.to_u64()
                     g.dirty = true
                 }
             }
@@ -1132,8 +1157,12 @@ pub fn Grid.live_tap_step(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
                 if bal.fe >= bal.cap { continue }
                 let want = std.num.min(bal.cap - bal.fe, rate_20)
                 let moved = call_live_tap_fe(svc, TAP_MODE_EXTRACT, jack.face, up.dim, up.x, up.y, up.z, want)
-                if moved > 0 {
-                    g.account(tj.node, true, tj.face, moved)
+                if moved < 0i64 {
+                    g.reset_pulse_probe()
+                    return
+                }
+                if moved > 0i64 {
+                    g.account(tj.node, true, tj.face, moved.to_u64())
                     break
                 }
                 break
@@ -1146,8 +1175,12 @@ pub fn Grid.live_tap_step(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
                 if bal.fe == 0 { continue }
                 let want = std.num.min(bal.fe, rate_20)
                 let moved = call_live_tap_fe(svc, TAP_MODE_INSERT, jack.face, up.dim, up.x, up.y, up.z, want)
-                if moved > 0 {
-                    g.account(sj.node, false, sj.face, moved)
+                if moved < 0i64 {
+                    g.reset_pulse_probe()
+                    return
+                }
+                if moved > 0i64 {
+                    g.account(sj.node, false, sj.face, moved.to_u64())
                     break
                 }
                 break
@@ -1159,7 +1192,11 @@ pub fn Grid.live_tap_step(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
                 if bal.fe < bal.cap {
                     let want = std.num.min(bal.cap - bal.fe, rate_20)
                     let moved = call_live_tap_fe(svc, TAP_MODE_EXTRACT, jack.face, up.dim, up.x, up.y, up.z, want)
-                    if moved > 0 { g.account(jack.node, true, jack.face, moved) }
+                    if moved < 0i64 {
+                        g.reset_pulse_probe()
+                        return
+                    }
+                    if moved > 0i64 { g.account(jack.node, true, jack.face, moved.to_u64()) }
                 }
             }
             if (dm & F_PORT_SEND) != 0u8 {
@@ -1167,7 +1204,11 @@ pub fn Grid.live_tap_step(mut g: Grid) needs { marrow.Core, marrow.WorldRead } {
                 if bal.fe > 0 {
                     let want = std.num.min(bal.fe, rate_20)
                     let moved = call_live_tap_fe(svc, TAP_MODE_INSERT, jack.face, up.dim, up.x, up.y, up.z, want)
-                    if moved > 0 { g.account(jack.node, false, jack.face, moved) }
+                    if moved < 0i64 {
+                        g.reset_pulse_probe()
+                        return
+                    }
+                    if moved > 0i64 { g.account(jack.node, false, jack.face, moved.to_u64()) }
                 }
             }
         }

@@ -433,7 +433,12 @@ pub fn Grid.park_islands(mut g: Grid, c: Column, positions: [Pos]) -> Map<Pos, b
             continue
         }
         let resp = [0u8; 16]
-        if marrow.Core.service_call(svc, OP_ISLAND_UPSERT, req, mut resp) != UPSERT_RESP_BYTES.to_i64() {
+        let rc = marrow.Core.service_call(svc, OP_ISLAND_UPSERT, req, mut resp)
+        if rc < 0i64 {
+            g.reset_pulse_probe()
+            return claimed
+        }
+        if rc != UPSERT_RESP_BYTES.to_i64() {
             call_island_remove(island_id)
             continue
         }
@@ -594,7 +599,7 @@ pub fn Grid.settle_island(mut g: Grid, island_id: u64, returning: bool)
 
     let .Some(ts) = marrow.WorldRead.server_tick_state() else { call_island_remove(isl.id); return }
     let expected_tick_flags = if ts.sprinting { 2u8 } else { 0u8 }
-    if ts.frozen && !ts.stepping && !ts.runs_normally { expected_tick_flags |= 1u8 }
+    if (ts.frozen || !ts.runs_normally) && !ts.stepping { expected_tick_flags |= 1u8 }
 
     let .Some(svc) = pulse_service() else { call_island_remove(isl.id); return }
     let req = [0u8; 32]
@@ -609,6 +614,10 @@ pub fn Grid.settle_island(mut g: Grid, island_id: u64, returning: bool)
 
     let resp = [0u8; 120]
     let rc = marrow.Core.service_call(svc, OP_ISLAND_SETTLE, req, mut resp)
+    if rc < 0i64 {
+        g.reset_pulse_probe()
+        return
+    }
     if rc != SETTLE_RESP_MAX_BYTES.to_i64() {
         call_island_remove(isl.id)
         return

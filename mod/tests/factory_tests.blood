@@ -10,13 +10,14 @@ priv fn make_factory_upsert_ack(anchor: u64, applied: u32, links: u16) -> Vec<u8
     move out
 }
 
-priv fn make_factory_settle_1furn(
+priv fn make_factory_settle_1furn_key(
     settled_tick: u64,
     sim_ticks: u64,
     seq: u64,
     net_delta: i64,
     after_fuel: u64,
     after_charge: u64,
+    energy_key: u64,
 ) -> Vec<u8> {
     // 48 header + 24 delta + 16 node + 2*24 slots + 4 rule_progress = 140 bytes
     let out = Vec.filled<u8>(140u64, 0u8)
@@ -32,7 +33,7 @@ priv fn make_factory_settle_1furn(
     wire.put_u64_le(mut s, 28u64, seq)
     // Delta 0
     s[48u64] = 2u8 // DOMAIN_ENERGY
-    wire.put_u64_le(mut s, 56u64, 1u64) // RES_ENERGY
+    wire.put_u64_le(mut s, 56u64, energy_key)
     wire.put_u64_le(mut s, 64u64, net_delta.to_u64())
     // Node 1
     wire.put_u64_le(mut s, 72u64, 1u64)
@@ -46,9 +47,23 @@ priv fn make_factory_settle_1furn(
     // Slot 1: energy
     wire.put_u16_le(mut s, 112u64, 1u16)
     s[114u64] = 2u8 // DOMAIN_ENERGY
-    wire.put_u64_le(mut s, 120u64, 1u64)
+    wire.put_u64_le(mut s, 120u64, energy_key)
     wire.put_u64_le(mut s, 128u64, after_charge)
     move out
+}
+
+priv fn make_factory_settle_1furn(
+    settled_tick: u64,
+    sim_ticks: u64,
+    seq: u64,
+    net_delta: i64,
+    after_fuel: u64,
+    after_charge: u64,
+) -> Vec<u8> {
+    make_factory_settle_1furn_key(
+        settled_tick, sim_ticks, seq, net_delta, after_fuel, after_charge,
+        marrow.PORT_ENERGY_RESOURCE_HASH,
+    )
 }
 
 test "typed factory parks cross-chunk Furnator + Cable, settles exact negative delta, and rejects unbacked FE" {
@@ -127,13 +142,13 @@ test "wireless Ender Cell sender parks channel port and 1 Hz live_tap credits Gr
         g.unload(Column { dim: 0, cx: 0, cz: 0 })
         assert g.factories.len() == 1 && g.factories[0].channel_senders.len() == 1
 
-        // Script a 400 FE live tap extraction from the unloaded Ender channel sender.
+        // Script a 400 FE live tap extraction using canonical PORT_ENERGY_RESOURCE_HASH.
         let tap_resp = [0u8; 48]
         wire.put_u16_le(mut tap_resp, 0u64, 1u16)
         wire.put_u16_le(mut tap_resp, 2u64, 0u16)
         tap_resp[4u64] = 1u8 // LIVE_TAP_PEER_FOUND
         tap_resp[6u64] = 2u8 // DOMAIN_ENERGY
-        wire.put_u64_le(mut tap_resp, 16u64, 1u64) // RES_ENERGY
+        wire.put_u64_le(mut tap_resp, 16u64, marrow.PORT_ENERGY_RESOURCE_HASH)
         wire.put_u64_le(mut tap_resp, 32u64, 400u64)
         marrow.sim_register_service_reply(s, svc, 16u16, tap_resp)
 
@@ -142,5 +157,166 @@ test "wireless Ender Cell sender parks channel port and 1 Hz live_tap credits Gr
         g.live_tap_step()
         let .Some(sk) = g.accounts.lookup(freq) else { assert false; return }
         assert g.stores[sk].amount.fe == 400u64
+
+        // Verify op13 upsert & op16 live-tap both emitted canonical PORT_ENERGY_RESOURCE_HASH on the wire.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            let saw_op13 = false
+            let saw_op16 = false
+            for ci in 0u64..st.service_bus.calls.len() {
+                let call = st.service_bus.calls[ci]
+                if call.op == 13u16 {
+                    // Header(28) + Node(20) + Slot0_Fuel(48) = 96 -> Slot1_Energy at 96: key @ +8, locked_key @ +32
+                    // Rule0 @ 144 + header(16) + tick_in(24) = 184 -> tick_out key @ +8
+                    let b = call.req.view_of()
+                    assert wire.get_u64_le(b, 96u64 + 8u64) == marrow.PORT_ENERGY_RESOURCE_HASH
+                    assert wire.get_u64_le(b, 96u64 + 32u64) == marrow.PORT_ENERGY_RESOURCE_HASH
+                    assert wire.get_u64_le(b, 184u64 + 8u64) == marrow.PORT_ENERGY_RESOURCE_HASH
+                    saw_op13 = true
+                } else if call.op == 16u16 {
+                    assert wire.get_u64_le(call.req.view_of(), 24u64) == marrow.PORT_ENERGY_RESOURCE_HASH
+                    saw_op16 = true
+                }
+            }
+            assert saw_op13 && saw_op16
+        })
+
+        // Also accept legacy key 1u64 from Pulse 0.3.2 on op16 response, and reject unknown key 99u64.
+        wire.put_u64_le(mut tap_resp, 16u64, 1u64)
+        wire.put_u64_le(mut tap_resp, 32u64, 250u64)
+        marrow.sim_register_service_reply(s, svc, 16u16, tap_resp)
+        g.now = 60
+        g.live_tap_step()
+        assert g.stores[sk].amount.fe == 650u64
+
+        wire.put_u64_le(mut tap_resp, 16u64, 99u64)
+        wire.put_u64_le(mut tap_resp, 32u64, 100u64)
+        marrow.sim_register_service_reply(s, svc, 16u16, tap_resp)
+        g.now = 80
+        g.live_tap_step()
+        assert g.stores[sk].amount.fe == 650u64
+    }
+}
+
+test "typed factory decode accepts legacy 1u64 energy key and rejects bogus resource key" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 10
+        let f = add_test(mut g, FURNATOR, 0, 14, 64, 4, 0)
+        let _ = add_test(mut g, CABLE, 0, 15, 64, 4, 0)
+        g.members[f].put(1, item(prim.id_hash_full("minecraft:coal"), 4), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g.topology()
+        g.scan_due = g.now + 20
+        register_pulse_clock(s, 0x01BF, 99, 77, 10, 1010, 1)
+        assert g.confirm_clock()
+        marrow.sim_register_service_reply(s, svc, 13u16, make_factory_upsert_ack(1010, 1, 1).view_of())
+        marrow.sim_register_service_reply(s, svc, 15u16, [1u8, 0u8, 0u8, 0u8])
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.factories.len() == 1
+
+        // Legacy pulse 0.3.2 key = 1u64 must settle cleanly.
+        g.now = 510
+        register_pulse_clock(s, 0x01BF, 99, 77, 510, 1510, 2)
+        marrow.sim_register_service_reply(s, svc, 14u16, make_factory_settle_1furn_key(1510, 500, 3, -10000i64, 182000, 0, 1u64).view_of())
+        g.settle_factories(false)
+        assert g.factories.len() == 1
+        assert g.members[f].slots[1].count == 3 && g.members[f].credit == 38000
+
+        // Unknown energy key 0xDEAD must be rejected with zero further mutation.
+        g.now = 1010
+        register_pulse_clock(s, 0x01BF, 99, 77, 1010, 2010, 4)
+        marrow.sim_register_service_reply(s, svc, 14u16, make_factory_settle_1furn_key(2010, 500, 5, -10000i64, 172000, 0, 0xDEADu64).view_of())
+        g.settle_factories(true)
+        assert g.factories.is_empty()
+        assert g.members[f].slots[1].count == 3 && g.members[f].credit == 38000
+    }
+}
+
+test "negative service_call quarantine resets factory probe without remote remove and recovers on hot-reload" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let svc = marrow.service_hash("pulse.sim.v1")
+    provide { marrow.SimHost(s) } {
+        let g = grid()
+        g.ready = true
+        g.now = 20
+        let f = add_test(mut g, FURNATOR, 0, 14, 64, 4, 0)
+        let w = add_test(mut g, CABLE, 0, 15, 64, 4, 0)
+        g.members[f].put(1, item(prim.id_hash_full("minecraft:coal"), 4), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g.topology()
+        g.scan_due = g.now + 20
+
+        register_pulse_clock(s, 0x01BF, 99, 77, 20, 1020, 1)
+        assert g.confirm_clock() && g.timeline.factories && g.timeline.live_tap
+
+        // Case 1: Quarantine error on op13 upsert resets probe without calling op15.
+        marrow.sim_register_service_error(s, svc, 13u16, marrow.SERVICE_ERR_TRAPPED)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            st.service_bus.calls.truncate(0u64)
+        })
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert !g.timeline.probed && !g.timeline.factories && !g.timeline.live_tap && g.factories.is_empty()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            for ci in 0u64..st.service_bus.calls.len() {
+                assert st.service_bus.calls[ci].op != 15u16
+            }
+        })
+
+        // Hot-reload with new instance_epoch=100 recovers cleanly on next confirm_clock.
+        g.now = 40
+        register_pulse_clock(s, 0x01BF, 100, 77, 40, 1040, 2)
+        assert g.confirm_clock() && g.timeline.probed && g.timeline.factories && g.timeline.live_tap
+
+        // Case 2: Park succeeds, then op14 settle returns negative error -> resets probe, preserves coal, no op15.
+        g.members[f].loaded = true
+        g.members[w].loaded = true
+        g.topology()
+        marrow.sim_register_service_reply(s, svc, 13u16, make_factory_upsert_ack(1040, 1, 1).view_of())
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.factories.len() == 1
+
+        g.now = 140
+        register_pulse_clock(s, 0x01BF, 100, 77, 140, 1140, 3)
+        marrow.sim_register_service_error(s, svc, 14u16, marrow.SERVICE_ERR_TRAPPED)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            st.service_bus.calls.truncate(0u64)
+        })
+        g.settle_factories(true)
+        assert !g.timeline.probed && !g.timeline.factories && g.factories.is_empty()
+        assert g.members[f].slots[1].count == 4 && g.members[f].credit == 0
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            for ci in 0u64..st.service_bus.calls.len() {
+                assert st.service_bus.calls[ci].op != 15u16
+            }
+        })
+
+        // Case 3: Hot-reload again, then op16 live_tap returns negative error -> resets probe cleanly.
+        g.now = 160
+        register_pulse_clock(s, 0x01BF, 101, 77, 160, 1160, 4)
+        assert g.confirm_clock() && g.timeline.live_tap
+        let freq = Frequency { hi: 333u64, lo: 444u64, channel: 0u8 }
+        assert g.add_channel(freq, Balance { fe: 0, cap: 1000000 })
+        let f2 = add_test(mut g, FURNATOR, 0, 4, 64, 4, 0)
+        let e2 = add_test(mut g, ENDER_CELL, 0, 5, 64, 4, 0)
+        g.members[e2].frequency = freq
+        g.members[f2].put(1, item(prim.id_hash_full("minecraft:coal"), 2), Input { fuel: 48000, maximum: 64, cap: 0, rest: 0 })
+        g.topology()
+        marrow.sim_register_service_reply(s, svc, 13u16, make_factory_upsert_ack(1160, 1, 1).view_of())
+        g.unload(Column { dim: 0, cx: 0, cz: 0 })
+        assert g.factories.len() == 1
+
+        marrow.sim_register_service_error(s, svc, 16u16, marrow.SERVICE_ERR_TRAPPED)
+        g.rebuild = false
+        g.now = 180
+        g.live_tap_step()
+        assert !g.timeline.probed && !g.timeline.live_tap && g.factories.is_empty()
+
+        // If Pulse stays quarantined on re-probe, confirm_clock disables cleanly (zero further per-tick IPC).
+        marrow.sim_register_service_error(s, svc, 1u16, marrow.SERVICE_ERR_TRAPPED)
+        assert !g.confirm_clock()
+        assert g.timeline.probed && !g.timeline.enabled
     }
 }
